@@ -1,34 +1,38 @@
 const $=id=>document.getElementById(id),clamp=(n,a=0,b=1)=>Math.max(a,Math.min(n,b)),now=()=>performance.now()/1000
-let ctx,bus,drums,kitLevel,filter,echo,stereo,send,kit,neural,bank=[],pads=[],fresh=null,loop,started,next,index,bpm=88,session=0
+let ctx,bus,drums,kitLevel,filter,echo,stereo,send,kit,neural,bank=[],pads=[],fresh=null,loop,started,next,index,bpm=77,session=0
 let tilt=0,turn=0,energy=0,room=0,accent=0,pace=.35,orientation=0,force=0,lastStep=-10,lastMotion=-10,gravity=9.8,armed=true,wantMotion=false
 let pressed=false,release=-10,dx=0,dy=0,lastX=0,lastT=0,mic,analyser,streamToken=0,motionToken=0,deepToken=0,beatGlow=0,phase=0
-let seed=[5,0,4,0,6,0,4,1,5,0,4,0,6,0,4,0],ready=false,queue=[],pending=false,steps=[],part=0,lastPart=0,turnCount=0,reply=0
+let seed=[5,0,4,0,6,0,4,1,5,0,4,0,6,0,4,0],ready=false,queue=[],pending=false,steps=[],part=0,register=0,turnCount=-10,reply=0
 const samples=new Float32Array(1024),beats=seed.map(()=>$('beats').appendChild(document.createElement('b')))
 const msg=s=>$('msg').textContent=s
 const press=(id,b)=>$(id).setAttribute('aria-pressed',String(b))
 const control=()=>({energy,tilt,turn,room,accent})
+let stride=0,yawInput=0,swell=0,turnReady=true
+const ease=(a,b,dt,tau)=>a+(b-a)*(-Math.expm1(-dt/tau))
+const dead=(x,min,span)=>Math.sign(x)*clamp((Math.abs(x)-min)/span)
 function motion(e){
  const a=e.acceleration,g=e.accelerationIncludingGravity,r=e.rotationRate,t=now()
  const valid=v=>v&&[v.x,v.y,v.z].every(Number.isFinite)
  const mag=v=>Math.hypot(v.x,v.y,v.z)
  if(!valid(a)&&!valid(g)&&!Number.isFinite(r?.alpha))return
  lastMotion=t
- if(valid(g))orientation=clamp(g.x/6,-1,1)
+ if(valid(g))orientation=dead(g.x,1.1,8)
  let f=0
  if(valid(a))f=mag(a)
  else if(valid(g)){gravity+=.035*(mag(g)-gravity);f=Math.abs(mag(g)-gravity)}
- force=Math.max(force,clamp((f-.25)/7))
+ force=Math.max(force,clamp((f-.85)/10))
  if(f<.85)armed=true
- if(armed&&f>1.65&&t-lastStep>.27){
+ if(armed&&f>1.85&&t-lastStep>.32){
   const gap=t-lastStep
-  if(gap<1.25)pace=.54*pace+.46*clamp((.86-gap)/.58)
-  lastStep=t;armed=false;accent=clamp(f/6)
+  stride=gap<1.2?Math.min(4,stride+1):1
+  if(stride>1)pace=.8*pace+.2*clamp((.86-gap)/.58)
+  lastStep=t;armed=false;if(stride>=3)accent=.35*clamp(f/7)
  }
  const yaw=valid(g)&&mag(g)>5?((r?.beta||0)*g.x+(r?.gamma||0)*g.y+(r?.alpha||0)*g.z)/mag(g):r?.alpha||0
- if(Math.abs(yaw)>8)turn=clamp(turn*.72+.28*yaw/110,-1,1)
+ yawInput=dead(yaw,16,135)
 }
 function disableMotion(){
- motionToken++;wantMotion=false;removeEventListener('devicemotion',motion);lastMotion=lastStep=-10;orientation=force=0;press('motion',false)
+ motionToken++;wantMotion=false;removeEventListener('devicemotion',motion);lastMotion=lastStep=-10;orientation=force=stride=yawInput=0;press('motion',false)
 }
 async function enableMotion(){
  const id=++motionToken
@@ -60,22 +64,27 @@ function update(dt,t){
  if(analyser){
   analyser.getFloatTimeDomainData(samples)
   let level=clamp(7*Math.sqrt(samples.reduce((n,x)=>n+x*x,0)/samples.length))
-  if(level>Math.max(.18,room*2.4))accent=1
-  room+=.1*(level-room)
+  if(level>Math.max(.18,room*2.4))accent=.55
+  room=ease(room,level,dt,.85)
  }
- const moving=t-lastStep<1.35
- force*=Math.exp(-dt*4)
- const target=manual?dy:Math.max(force*.85,moving?.28+.7*pace:0,room*.5,Math.abs(turn)*.54)
- energy+=(target-energy)*(1-Math.exp(-dt*(target>energy?4:1.15)))
- tilt+=((manual?dx:live?orientation:0)-tilt)*(1-Math.exp(-dt*9))
- turn*=Math.exp(-dt*2.7);accent*=Math.exp(-dt*3)
- if(Math.abs(turn)>.46&&t-turnCount>.65){turnCount=t;reply=Math.sign(turn)}
+ // Separate quick ripples from the slower rise and fall of the arrangement.
+ const moving=stride>=3&&t-lastStep<1.3
+ force*=Math.exp(-dt*3)
+ if(!live||manual||t-lastMotion>.12)yawInput*=Math.exp(-dt*2.6)
+ turn=ease(turn,yawInput,dt,Math.abs(yawInput)>Math.abs(turn)?.35:1.35)
+ tilt=ease(tilt,manual?dx:live?orientation:0,dt,1.25)
+ const target=manual?dy:Math.max(force*.32,moving?.3+.55*pace:0,room*.35,Math.abs(turn)*.28)
+ swell=ease(swell,target,dt,.55)
+ energy=ease(energy,swell,dt,swell>energy?2.4:4.4)
+ accent*=Math.exp(-dt*3)
+ if(Math.abs(turn)<.14)turnReady=true
+ if(turnReady&&Math.abs(turn)>.39&&t-turnCount>4){turnReady=false;turnCount=t;reply=Math.sign(turn)}
  if(!ctx)return
  const at=ctx.currentTime
- stereo.pan.setTargetAtTime(clamp(tilt*.62+turn*.32,-1,1),at,.055)
- filter.frequency.setTargetAtTime(470+Math.pow(energy,1.2)*7500+(1+tilt)*940+room*1400,at,.075)
- send.gain.setTargetAtTime(.065+.42*Math.abs(turn)+.08*room,at,.06)
- drums.gain.setTargetAtTime(.011+.88*clamp((energy-.035)*2.2)+accent*.12,at,.09)
+ stereo.pan.setTargetAtTime(clamp(tilt*.62+turn*.32,-1,1),at,.32)
+ filter.frequency.setTargetAtTime(470+Math.pow(energy,1.2)*7500+(1+tilt)*940+room*1400,at,.45)
+ send.gain.setTargetAtTime(.065+.42*Math.abs(turn)+.08*room,at,.38)
+ drums.gain.setTargetAtTime(.011+.88*clamp((energy-.05)*1.55)+accent*.04,at,.55)
 }
 function sound(buf,t,offset,length,speed,gain,pan,dest,fade){
  const src=ctx.createBufferSource(),g=ctx.createGain(),p=ctx.createStereoPanner()
@@ -96,7 +105,7 @@ function bass(t,key,d){
 function texture(t,d,slot){
  const buf=(fresh&&slot===0)?fresh:pads[part]
  if(!buf)return
- const pitch=tilt>.44?7:tilt<-.44?-5:0
+ const pitch=register>0?7:register<0?-5:0
  const speed=2**(pitch/12),len=Math.min(12*d,(buf.duration-.05)/speed)
  const offset=clamp(.43+tilt*.26+.23*Math.sin(index*.072)+turn*.1)*Math.max(0,buf.duration-speed*len-.03)
  sound(buf,t,offset,len,speed,.48,slot===0?-.12:.12,stereo,d*3.8)
@@ -104,11 +113,15 @@ function texture(t,d,slot){
 function schedule(t){
  const slot=index%16
  if(!slot){
-  bpm+=clamp(77+energy*47+room*7-bpm,-6,6)
-  lastPart=part
-  part=energy>.6?1:energy>.24||room>.22?2:0
-  if(part===lastPart&&Math.abs(tilt)>.56)part=tilt>0?2:1
-  echo.delayTime.setTargetAtTime(45/bpm,t,.25)
+  bpm+=clamp(77+energy*36+room*4-bpm,-2,2)
+  // Hold the harmony across phrases. Separate entry and exit thresholds.
+  if(index%64===0){
+   register=Math.abs(tilt)<.38?0:Math.abs(tilt)>.66?Math.sign(tilt):register
+   const drive=Math.max(energy,room*.65)
+   part=register?register>0?2:1:
+    drive>.67||part===1&&drive>.51?1:drive>.28||part===2&&drive>.14?2:0
+  }
+  echo.delayTime.setTargetAtTime(45/bpm,t,1.2)
  }
  const d=15/bpm
  if(slot%8===0)texture(t,d,slot)
@@ -121,10 +134,10 @@ function schedule(t){
   const amp=[.76,.48,.16,.19,.42,.38,.38,.13,.17][k]
   sound(bank[k],hitTime+(k===1?.011:0),0,k===2?.18:1.65,1+tilt*.038,velocity*amp*(slot%2?.72:1),[0,.08,-.31,-.26,.42,0,-.38,.5,.46][k],kitLevel,.001)
  }
- if(mask&1)bass(t,tilt>.5?45:tilt<-.5?33:38,d)
- if(reply){
+ if(mask&1)bass(t,register>0?45:register<0?33:38,d)
+ if(reply&&slot%4===0){
   const buf=pads[part]
-  for(let k=0;k<3;k++)sound(buf,t+k*d,.32+k*.16,d*1.9,2**((reply*[0,7,12][k])/12),.28,reply*.62,stereo,.035)
+  for(let k=0;k<3;k++)sound(buf,t+k*d,.32+k*.16,d*1.9,2**((reply*[0,7,12][k])/12),.16,reply*.45,stereo,.105)
   reply=0
  }
  const id=session,n=index
@@ -184,7 +197,7 @@ function stop(){
  if(ctx){
   const old=ctx;bus?.gain.setTargetAtTime(0,old.currentTime,.022);setTimeout(()=>old.close(),160)
  }
- ctx=bus=null;energy=tilt=turn=accent=reply=0;pace=.35;bpm=88;part=0;started=0
+ ctx=bus=null;energy=tilt=turn=accent=reply=0;pace=.35;bpm=77;part=0;started=0;register=swell=dx=dy=lastT=0;turnCount=release=-10;turnReady=armed=true;pressed=false
  $('start').textContent='▶  Start score';$('mode').textContent='READY';$('tempo').textContent='— BPM';$('part').textContent='Waiting for motion'
  $('kit').textContent='Magenta Drum RNN · 12 MB on start'
  beats.forEach(b=>b.className='');msg('Stopped. All inputs are off.')
@@ -242,16 +255,16 @@ const field=$('field')
 function drag(e){
  const r=field.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,t=now()
  dx=clamp(2*x-1,-1,1);dy=clamp(1-(e.clientY-r.top)/r.height)
- if(lastT&&t-lastT<.28)turn=clamp((x-lastX)/Math.max(.028,t-lastT)*.62,-1,1)
+ if(lastT&&t-lastT<.28)yawInput=clamp((x-lastX)/Math.max(.028,t-lastT)*.62,-1,1)
  lastX=x;lastT=t
 }
-field.onpointerdown=e=>{if(!ctx)start(false);field.setPointerCapture(e.pointerId);pressed=true;lastT=0;drag(e);accent=.64}
+field.onpointerdown=e=>{if(!ctx)start(false);field.setPointerCapture(e.pointerId);pressed=true;lastT=0;drag(e);accent=.26}
 field.onpointermove=e=>{if(pressed)drag(e)}
 field.onlostpointercapture=()=>{pressed=false;release=now()}
 field.onkeydown=e=>{
  if(!e.key.startsWith('Arrow'))return
  e.preventDefault();if(!ctx)start(false)
- if(e.key==='ArrowLeft'||e.key==='ArrowRight'){turn=e.key==='ArrowLeft'?-1:1;dx=clamp(dx+turn*.3,-1,1)}
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){yawInput=e.key==='ArrowLeft'?-1:1;dx=clamp(dx+yawInput*.3,-1,1)}
  else dy=clamp(dy+(e.key==='ArrowUp'?.23:-.23))
  release=now()+1
 }
