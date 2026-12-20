@@ -1,3 +1,42 @@
+import {Journey} from './journey.mjs?v=3'
+let journey=new Journey(),watch=null,watchId=0,gesture=0
+function forget(){
+ watchId++
+ if(watch!==null)navigator.geolocation.clearWatch(watch)
+ watch=null;journey.resetRoute();press('location',false)
+ $('location').textContent='Use location'
+ $('position').textContent='Optional · remembers the start until you stop.'
+}
+$('location').onclick=()=>{
+ if(watch!==null){forget();return}
+ if(!navigator.geolocation){$('position').textContent='Location unavailable · motion still works.';return}
+ if(!ctx)start(false)
+ if(!ctx)return
+ const token=++watchId
+ $('position').textContent='Finding the start…'
+ press('location',true);$('location').textContent='Location on'
+ try{
+  watch=navigator.geolocation.watchPosition(p=>{
+   if(token===watchId)$('position').textContent=journey.fix(p.coords,now())
+  },e=>{
+   if(token!==watchId)return
+   if(e.code===1){forget();$('position').textContent='Location denied · motion still works.'}
+   else $('position').textContent='Waiting for a location signal…'
+  },{enableHighAccuracy:true,maximumAge:3000,timeout:20000})
+ }catch{forget();$('position').textContent='Location unavailable · motion still works.'}
+}
+function motifNote(t,note,d){
+ const hz=440*2**((note-69)/12)
+ for(const [ratio,level,tail] of [[1,.047,12],[2.002,.012,6],[3.01,.005,3]]){
+  const osc=ctx.createOscillator(),amp=ctx.createGain()
+  osc.frequency.value=hz*ratio
+  amp.gain.setValueAtTime(0,t)
+  amp.gain.linearRampToValueAtTime(level,t+.045)
+  amp.gain.exponentialRampToValueAtTime(.00001,t+d*tail)
+  osc.connect(amp).connect(stereo)
+  osc.start(t);osc.stop(t+d*tail+.01)
+ }
+}
 const $=id=>document.getElementById(id),clamp=(n,a=0,b=1)=>Math.max(a,Math.min(n,b)),now=()=>performance.now()/1000
 let ctx,bus,drums,kitLevel,filter,echo,stereo,send,kit,neural,bank=[],pads=[],fresh=null,loop,started,next,index,bpm=77,session=0
 let tilt=0,turn=0,energy=0,room=0,accent=0,pace=.35,orientation=0,force=0,lastStep=-10,lastMotion=-10,gravity=9.8,armed=true,wantMotion=false
@@ -78,7 +117,7 @@ function update(dt,t){
  energy=ease(energy,swell,dt,swell>energy?2.4:4.4)
  accent*=Math.exp(-dt*3)
  if(Math.abs(turn)<.14)turnReady=true
- if(turnReady&&Math.abs(turn)>.39&&t-turnCount>4){turnReady=false;turnCount=t;reply=Math.sign(turn)}
+ if(turnReady&&Math.abs(turn)>.39&&t-turnCount>4){turnReady=false;turnCount=t;reply=gesture=Math.sign(turn)}
  if(!ctx)return
  const at=ctx.currentTime
  stereo.pan.setTargetAtTime(clamp(tilt*.62+turn*.32,-1,1),at,.32)
@@ -116,14 +155,18 @@ function schedule(t){
   bpm+=clamp(77+energy*36+room*4-bpm,-2,2)
   // Hold the harmony across phrases. Separate entry and exit thresholds.
   if(index%64===0){
-   register=Math.abs(tilt)<.38?0:Math.abs(tilt)>.66?Math.sign(tilt):register
+   journey.phrase(energy,gesture,now());gesture=0
+   register=journey.section==="Homecoming"?0:Math.abs(tilt)<.38?0:Math.abs(tilt)>.66?Math.sign(tilt):register
    const drive=Math.max(energy,room*.65)
    part=register?register>0?2:1:
     drive>.67||part===1&&drive>.51?1:drive>.28||part===2&&drive>.14?2:0
   }
+  journey.bass=journey.roots[(index/16)%4]
   echo.delayTime.setTargetAtTime(45/bpm,t,1.2)
  }
  const d=15/bpm
+ const shift=register>0?7:register<0?-5:0
+ for(const hit of journey.line)if(hit.at===index%64)motifNote(t,hit.note+shift,d)
  if(slot%8===0)texture(t,d,slot)
  let mask=index<16?seed[slot]:(queue.shift()??steps[slot]??seed[slot])
  steps[slot]=mask
@@ -134,7 +177,7 @@ function schedule(t){
   const amp=[.76,.48,.16,.19,.42,.38,.38,.13,.17][k]
   sound(bank[k],hitTime+(k===1?.011:0),0,k===2?.18:1.65,1+tilt*.038,velocity*amp*(slot%2?.72:1),[0,.08,-.31,-.26,.42,0,-.38,.5,.46][k],kitLevel,.001)
  }
- if(mask&1)bass(t,register>0?45:register<0?33:38,d)
+ if(mask&1||slot===0)bass(t,journey.bass+shift,d)
  if(reply&&slot%4===0){
   const buf=pads[part]
   for(let k=0;k<3;k++)sound(buf,t+k*d,.32+k*.16,d*1.9,2**((reply*[0,7,12][k])/12),.16,reply*.45,stereo,.105)
@@ -145,6 +188,7 @@ function schedule(t){
   if(id!==session)return
   beatGlow=mask&1?1:.32
   beats.forEach(b=>b.classList.remove('now'));beats[slot].className=mask?'now hit':'now'
+  $('section').textContent=journey.section
   $('part').textContent=['Strings','Guitars','Haze'][part]+'  ·  Bar '+(1+Math.floor(n/16))
   $('tempo').textContent=Math.round(bpm)+' BPM'
  },Math.max(0,(t-ctx.currentTime)*1000))
@@ -192,6 +236,7 @@ async function deep(){
  }catch{fail()}
 }
 function stop(){
+ forget();gesture=0;journey=new Journey();$('section').textContent='Opening'
  session++;clearInterval(loop);stopDeep();disableMotion();mute()
  kit?.terminate();kit=null;ready=pending=false;queue=[];steps=[]
  if(ctx){
