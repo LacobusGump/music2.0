@@ -1,25 +1,44 @@
 import {Gait,Rotation} from './gait.mjs?v=4'
 let gait=new Gait(),rotation=new Rotation()
-import {Journey} from './journey.mjs?v=3'
+import {Journey} from './journey.mjs?v=6'
+import {clearRoute,renderRoute} from './route.mjs?v=6'
+let demo=false,step=0
+const circuit=[[0,0],[0,36],[0,72],[0,108],[0,144],[36,144],[72,144],[72,108],[72,72],[72,36],[36,36],[0,0]]
+function advance(){
+ const [x,y]=circuit[step]
+ const label=journey.fix({latitude:y/111320,longitude:x/111320,accuracy:4},step*15)
+ if(step)journey.last=now()
+ $('position').textContent=step===circuit.length-1?'Sample complete · back at the start':label
+ renderRoute(journey,true);step++
+}
+document.getElementById('sample').onclick=()=>{
+ if(demo){forget();return}
+ if(!ctx)start(false)
+ if(!ctx)return
+ forget();demo=true;step=0;press('sample',true);$('sample').textContent='End sample';advance()
+}
 let journey=new Journey(),watch=null,watchId=0,gesture=0
 function forget(){
+ demo=false;$('sample').disabled=false;clearRoute();press('sample',false);$('sample').textContent='Sample walk'
  watchId++
  if(watch!==null)navigator.geolocation.clearWatch(watch)
  watch=null;journey.resetRoute();press('location',false)
  $('location').textContent='Use location'
- $('position').textContent='Optional · remembers the start until you stop.'
+ $('position').textContent='Map a walk locally or try a sample loop.'
 }
 document.getElementById('location').onclick=()=>{
  if(watch!==null){forget();return}
+ if(demo)forget()
  if(!navigator.geolocation){$('position').textContent='Location unavailable · motion still works.';return}
  if(!ctx)start(false)
  if(!ctx)return
+ $('sample').disabled=true
  const token=++watchId
  $('position').textContent='Finding the start…'
  press('location',true);$('location').textContent='Location on'
  try{
   watch=navigator.geolocation.watchPosition(p=>{
-   if(token===watchId)$('position').textContent=journey.fix(p.coords,now())
+   if(token===watchId){$('position').textContent=journey.fix(p.coords,now());renderRoute(journey)}
   },e=>{
    if(token!==watchId)return
    if(e.code===1){forget();$('position').textContent='Location denied · motion still works.'}
@@ -113,7 +132,7 @@ function update(dt,t){
  if(!live||manual||t-lastMotion>.12)yawInput*=Math.exp(-dt*2.6)
  turn=ease(turn,yawInput,dt,Math.abs(yawInput)>Math.abs(turn)?.35:1.35)
  tilt=ease(tilt,manual?dx:live?orientation:0,dt,1.25)
- const target=manual?dy:Math.max(force*.32,moving?.3+.55*pace:0,room*.35,Math.abs(turn)*.28)
+ const target=manual?dy:Math.max(demo&&step<circuit.length?.46:0,force*.32,moving?.3+.55*pace:0,room*.35,Math.abs(turn)*.28)
  swell=ease(swell,target,dt,.55)
  energy=ease(energy,swell,dt,swell>energy?2.4:4.4)
  accent*=Math.exp(-dt*3)
@@ -156,6 +175,7 @@ function schedule(t){
   bpm+=clamp(77+energy*36+room*4-bpm,-2,2)
   // Hold the harmony across phrases. Separate entry and exit thresholds.
   if(index%64===0){
+   if(demo&&index>0&&step<circuit.length)advance()
    journey.phrase(energy,gesture,now());gesture=0
    register=journey.section==="Homecoming"?0:Math.abs(tilt)<.38?0:Math.abs(tilt)>.66?Math.sign(tilt):register
    const drive=Math.max(energy,room*.65)
