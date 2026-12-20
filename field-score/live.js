@@ -9,7 +9,7 @@ function forget(){
  $('location').textContent='Use location'
  $('position').textContent='Optional · remembers the start until you stop.'
 }
-$('location').onclick=()=>{
+document.getElementById('location').onclick=()=>{
  if(watch!==null){forget();return}
  if(!navigator.geolocation){$('position').textContent='Location unavailable · motion still works.';return}
  if(!ctx)start(false)
