@@ -1,3 +1,5 @@
+import {Gait,Rotation} from './gait.mjs?v=4'
+let gait=new Gait(),rotation=new Rotation()
 import {Journey} from './journey.mjs?v=3'
 let journey=new Journey(),watch=null,watchId=0,gesture=0
 function forget(){
@@ -46,7 +48,7 @@ const samples=new Float32Array(1024),beats=seed.map(()=>$('beats').appendChild(d
 const msg=s=>$('msg').textContent=s
 const press=(id,b)=>$(id).setAttribute('aria-pressed',String(b))
 const control=()=>({energy,tilt,turn,room,accent})
-let stride=0,yawInput=0,swell=0,turnReady=true
+let yawInput=0,swell=0,turnReady=true
 const ease=(a,b,dt,tau)=>a+(b-a)*(-Math.expm1(-dt/tau))
 const dead=(x,min,span)=>Math.sign(x)*clamp((Math.abs(x)-min)/span)
 function motion(e){
@@ -59,19 +61,18 @@ function motion(e){
  let f=0
  if(valid(a))f=mag(a)
  else if(valid(g)){gravity+=.035*(mag(g)-gravity);f=Math.abs(mag(g)-gravity)}
+ gait.push(t,f)
+ pace=gait.pace
  force=Math.max(force,clamp((f-.85)/10))
- if(f<.85)armed=true
- if(armed&&f>1.85&&t-lastStep>.32){
-  const gap=t-lastStep
-  stride=gap<1.2?Math.min(4,stride+1):1
-  if(stride>1)pace=.8*pace+.2*clamp((.86-gap)/.58)
-  lastStep=t;armed=false;if(stride>=3)accent=.35*clamp(f/7)
+ if(f<1.4)armed=true
+ if(armed&&gait.active&&f>3&&t-lastStep>.32){
+  lastStep=t;armed=false;accent=.22*clamp(f/7)
  }
- const yaw=valid(g)&&mag(g)>5?((r?.beta||0)*g.x+(r?.gamma||0)*g.y+(r?.alpha||0)*g.z)/mag(g):r?.alpha||0
+ const yaw=rotation.push(t,valid(g)?g:null,r,gait.active)
  yawInput=dead(yaw,16,135)
 }
 function disableMotion(){
- motionToken++;wantMotion=false;removeEventListener('devicemotion',motion);lastMotion=lastStep=-10;orientation=force=stride=yawInput=0;press('motion',false)
+ motionToken++;wantMotion=false;removeEventListener('devicemotion',motion);lastMotion=lastStep=-10;orientation=force=yawInput=0;gait=new Gait();rotation=new Rotation();press('motion',false)
 }
 async function enableMotion(){
  const id=++motionToken
@@ -107,7 +108,7 @@ function update(dt,t){
   room=ease(room,level,dt,.85)
  }
  // Separate quick ripples from the slower rise and fall of the arrangement.
- const moving=stride>=3&&t-lastStep<1.3
+ const moving=live&&gait.active
  force*=Math.exp(-dt*3)
  if(!live||manual||t-lastMotion>.12)yawInput*=Math.exp(-dt*2.6)
  turn=ease(turn,yawInput,dt,Math.abs(yawInput)>Math.abs(turn)?.35:1.35)
@@ -325,6 +326,7 @@ function draw(){
   refresh=t
   const elapsed=started?Math.floor(t-started):0
   $('clock').textContent=[Math.floor(elapsed/60),elapsed%60].map(x=>String(x).padStart(2,'0')).join(':')
+  $('movementLabel').textContent=wantMotion&&t-lastMotion<1?(gait.active?'Stride':gait.samples.length<70?'Listening':'Motion'):'Movement'
   $('energy').value=energy;$('spin').value=Math.abs(turn)
   if(started)$('mode').textContent=pressed||t-release<.8?'GESTURE':wantMotion&&t-lastMotion<1?'PHONE LIVE':mic?'ROOM LIVE':'LIVE'
   $('cue').textContent=Math.abs(turn)>.34?(turn>0?'Turning right':'Turning left'):energy>.65?'In flight':energy>.19?'In stride':'Stillness'
