@@ -57,6 +57,7 @@ document.getElementById('sample').onclick=()=>{
 }
 let journey=new Journey(),watch=null,watchId=0,gesture=0
 function forget(){
+ phraseMemory=phraseMemory.slice(0,1);answer=[]
  demo=false;$('sample').disabled=false;clearRoute();press('sample',false);$('sample').textContent='Sample walk'
  clearLand();fix=null;$('sense').checked=false;$('senseOption').hidden=false
  watchId++
@@ -175,6 +176,8 @@ function update(dt,t){
  }
  // Separate quick ripples from the slower rise and fall of the arrangement.
  const moving=live&&gait.active
+ const pulse=manual?dy:moving?.3+.55*pace:demo&&step<circuit.length?.46:0
+ strideDrive=ease(strideDrive,pulse,dt,pulse>strideDrive?9:13)
  force*=Math.exp(-dt*3)
  if(!live||manual||t-lastMotion>.12)yawInput*=Math.exp(-dt*2.6)
  turn=ease(turn,yawInput,dt,Math.abs(yawInput)>Math.abs(turn)?.35:1.35)
@@ -184,7 +187,7 @@ function update(dt,t){
  energy=ease(energy,swell,dt,swell>energy?2.4:4.4)
  accent*=Math.exp(-dt*3)
  if(Math.abs(turn)<.14)turnReady=true
- if(turnReady&&Math.abs(turn)>.39&&t-turnCount>4){turnReady=false;turnCount=t;reply=gesture=Math.sign(turn)}
+ if(turnReady&&Math.abs(turn)>.39&&t-turnCount>8){turnReady=false;turnCount=t;reply=gesture=Math.sign(turn)}
  if(!ctx)return
  const at=ctx.currentTime
  stereo.pan.setTargetAtTime(clamp(tilt*.62+turn*.32,-1,1),at,.32)
@@ -192,13 +195,13 @@ function update(dt,t){
  send.gain.setTargetAtTime(.065+.42*Math.abs(turn)+.08*room+.30*water+.12*wood,at,.38)
  drums.gain.setTargetAtTime(.011+.88*clamp((energy-.05)*1.55)+accent*.04,at,.55)
 }
-function sound(buf,t,offset,length,speed,gain,pan,dest,fade){
+function sound(buf,t,offset,length,speed,gain,pan,dest,fade,releaseFade=fade){
  const src=ctx.createBufferSource(),g=ctx.createGain(),p=ctx.createStereoPanner()
  src.buffer=buf;src.playbackRate.value=speed;p.pan.value=clamp(pan,-1,1)
  src.connect(g).connect(p).connect(dest)
  const f=Math.min(length*.49,fade)
  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(gain,t+f)
- g.gain.setValueAtTime(gain,t+length-f);g.gain.linearRampToValueAtTime(0,t+length)
+ g.gain.setValueAtTime(gain,t+length-Math.min(length*.49,releaseFade));g.gain.linearRampToValueAtTime(0,t+length)
  src.start(t,offset);src.stop(t+length+.005)
 }
 function bass(t,key,d){
@@ -218,23 +221,103 @@ function texture(t,d,slot){
  const colors=[wood,road,water+park*.65]
  const total=colors.reduce((a,b)=>a+b,0)
  const share=.56*Math.min(1,total)
- let left=.48
+ let left=.39
  colors.forEach((strength,i)=>{
   if(!pads[i]||pads[i]===buf||strength<.025)return
-  const gain=.48*share*strength/total
+  const gain=.39*share*strength/total
   left-=gain
   sound(pads[i],t,Math.min(offset,Math.max(0,pads[i].duration-len*speed-.03)),len,speed,gain,slot?-.29:.29,stereo,d*3.8)
  })
  sound(buf,t,offset,len,speed,left,slot===0?-.12:.12,stereo,d*3.8)
 }
+// Keep musical events only. Eight four-bar phrases span about 100 seconds.
+let phraseMemory=[],answer=[],strideDrive=0
+function arrange(){
+ const {section,line,arc,seed}=journey
+ const home=section==='Homecoming'
+ const still=section==='Landing'||section==='Opening'
+ const place=blend.indexOf(Math.max(...blend))
+ const color=blend[place]>.32?place:-1
+ const call=line.slice(0,4).map(({at,note})=>({at,note}))
+ // The surroundings leave an audible fingerprint on the call.
+ if(arc&&call.length===4&&section!=='Reprise'){
+  if(color===0)call[2].at+=3
+  if(color===1)call[1].note-=12
+  if(color===2)call[2].note+=12
+  if(color===3)call[3].at-=2
+  journey.line=[...call,...line.slice(4)]
+ }
+ answer=[]
+ if(home){
+  // Leave space before the cadence, even after a long absence.
+  journey.line=[...(phraseMemory[0]??call),{at:48,note:62}]
+ }else if(arc&&phraseMemory.length){
+  const earlier=section==='Reprise'?phraseMemory.findLast(x=>x.theme===journey.theme):
+   phraseMemory.length>=9?phraseMemory[phraseMemory.length-8]:phraseMemory[0]
+  if(earlier&&(section==='Reprise'||section==='Heading back'||arc%3===0)){
+   journey.line=call
+   answer=earlier.slice(0,3).map(({at,note})=>({at:32+at,note:note>69?note-12:note}))
+  }
+ }
+ if(!phraseMemory.length){
+  call.theme=seed
+  phraseMemory.push(call)
+ }else if(!still&&!home){
+  call.theme=journey.theme
+  phraseMemory.push(call)
+  if(phraseMemory.length>17)phraseMemory.splice(1,1)
+ }
+}
+// Guide tones around the common notes in the D minor texture.
+const voices={
+ 33:[55,60,64],34:[53,57,62],36:[52,58,62],
+ 38:[53,60,64],41:[52,57,60],43:[53,58,62],45:[55,60,64]
+}
+function harmony(t,d,shift){
+ const notes=voices[journey.bass]
+ if(!notes)return
+ const weight=journey.section==='Opening'?.28:journey.section==='Landing'?.42:.76
+ notes.forEach((note,i)=>motifNote(t+i*.036,note+shift,d*2.45,weight*(1-i*.12)))
+}
+function playKit(mask,slot,t,d){
+ const [water,wood,,road]=blend
+ const bar=Math.floor(index/16)
+ const ending=index%64>=60
+ const back=slot===4||slot===12
+ const ghost=slot===((bar%2)?9:15)&&energy>.31&&!(mask&114)&&Math.random()<.42
+ if(ghost)mask|=2
+ if(ending&&energy>.48&&slot===14&&!(mask&112)&&Math.random()<.6)mask|=16
+ const hitTime=t+(slot%2?d*(.045+.11*room):0)
+ for(let k=0;k<9;k++)if(bank[k]&&(mask&(1<<k))){
+  const snare=k===1,hat=k===2||k===3
+  const soft=snare&&(ghost||(!back&&!ending))
+  const touch=snare?(ghost?.19:soft?.36:back?(slot===4?.86:1):.64):
+   hat?(slot%4===0?1:slot%2?.39:.66):slot%2?.72:1
+  const amp=[.8,.425,.16,.19,.38,.36,.36,.13,.17][k]
+  const velocity=touch*(.84+.16*Math.random())*(1-.28*water-.19*wood+.09*road)
+  const lag=snare?(soft?.004:.012):hat?.002:0
+  const time=hitTime+lag+(k===0?0:Math.random()*.005)
+  const rate=1+(soft?-.065:0)+(Math.random()-.5)*(hat?.09:snare?.05:.018)
+  let dest=kitLevel
+  if(snare){
+   dest=ctx.createBiquadFilter()
+   dest.type='lowpass'
+   dest.frequency.value=(soft?2200:5800+3300*energy)+Math.random()*900
+   dest.connect(kitLevel)
+  }
+  sound(bank[k],time,0,soft?.145:k===2?.18:1.65,rate,velocity*amp,[0,.08,-.31,-.26,.42,0,-.38,.5,.46][k],dest,.001,soft?.043:.012)
+ }
+ return mask
+}
 function schedule(t){
  const slot=index%16
  if(!slot){
-  bpm+=clamp(77+energy*36+room*4-bpm,-2,2)
+  bpm+=clamp(77+16*strideDrive-bpm,-.55,.55)
   // Hold the harmony across phrases. Separate entry and exit thresholds.
   if(index%64===0){
    if(demo&&index>0&&step<circuit.length)advance()
    journey.phrase(energy,gesture,now());gesture=0
+   arrange()
    register=journey.section==="Homecoming"?0:Math.abs(tilt)<.38?0:Math.abs(tilt)>.66?Math.sign(tilt):register
    const drive=Math.max(energy,room*.65)
    part=register?register>0?2:1:
@@ -245,6 +328,8 @@ function schedule(t){
  }
  const d=15/bpm
  const shift=register>0?7:register<0?-5:0
+ if(!slot&&journey.section!=='Opening')harmony(t,d,shift)
+ for(const hit of answer)if(hit.at===index%64)motifNote(t,hit.note+shift,d*1.35,.8)
  for(const hit of journey.line)if(hit.at===index%64)motifNote(t,hit.note+shift,d)
  // Answer the existing theme without triggering a new section.
  const [water,wood,park,road]=blend
@@ -256,16 +341,11 @@ function schedule(t){
  let mask=index<16?seed[slot]:(queue.shift()??steps[slot]??seed[slot])
  steps[slot]=mask
  if(ready&&!pending&&queue.length<2){pending=true;kit.postMessage(control())}
- const hitTime=t+(slot%2?d*(.045+.11*room):0)
- const velocity=.8+.2*Math.random()
- for(let k=0;k<9;k++)if(bank[k]&&(mask&(1<<k))){
-  const amp=[.76,.48,.16,.19,.42,.38,.38,.13,.17][k]
-  sound(bank[k],hitTime+(k===1?.011:0),0,k===2?.18:1.65,1+tilt*.038,velocity*amp*(1-.28*water-.19*wood+.09*road)*(slot%2?.72:1),[0,.08,-.31,-.26,.42,0,-.38,.5,.46][k],kitLevel,.001)
- }
+ mask=playKit(mask,slot,t,d)
  if(mask&1||slot===0)bass(t,journey.bass+shift,d)
  if(reply&&slot%4===0&&pads[part]){
   const buf=pads[part]
-  for(let k=0;k<3;k++)sound(buf,t+k*d,.32+k*.16,d*1.9,2**((reply*[0,7,12][k])/12),.16,reply*.45,stereo,.105)
+  for(let k=0;k<3;k++)sound(buf,t+k*d,.32+k*.16,d*1.9,2**((shift+reply*[0,7,12][k])/12),.095,reply*.45,stereo,.105)
   reply=0
  }
  const id=session,n=index
@@ -321,6 +401,7 @@ async function deep(){
  }catch{fail()}
 }
 function stop(){
+ phraseMemory=[];answer=[];strideDrive=0
  forget();blend=[0,0,0,0];gesture=0;journey=new Journey();$('section').textContent='Opening'
  session++;clearInterval(loop);stopDeep();disableMotion();mute()
  kit?.terminate();kit=null;ready=pending=false;queue=[];steps=[]
@@ -415,8 +496,8 @@ function draw(){
   $('movementLabel').textContent=wantMotion&&t-lastMotion<1?(gait.active?'Stride':gait.samples.length<70?'Listening':'Motion'):'Movement'
   $('energy').value=energy;$('spin').value=Math.abs(turn)
   if(started)$('mode').textContent=pressed||t-release<.8?'GESTURE':wantMotion&&t-lastMotion<1?'PHONE LIVE':mic?'ROOM LIVE':'LIVE'
-  $('cue').textContent=Math.abs(turn)>.34?(turn>0?'Turning right':'Turning left'):energy>.65?'In flight':energy>.19?'In stride':'Stillness'
-  $('hint').textContent=!ctx?'Drag anywhere here to try a gesture.':Math.abs(turn)>.32?'Echo & fill':energy>.6?'Full kit · open tone':energy>.18?'Bass & backbeat':'Slow textures · move to build'
+  $('cue').textContent=Math.abs(turn)>.34&&t-turnCount<1.6?(turn>0?'Turning right':'Turning left'):energy>.65?'In flight':energy>.19?'In stride':'Stillness'
+  $('hint').textContent=!ctx?'Drag anywhere here to try a gesture.':Math.abs(turn)>.34&&t-turnCount<1.6?'Echo & fill':energy>.6?'Full kit · open tone':energy>.18?'Bass & backbeat':'Slow textures · move to build'
   neural?.postMessage({motion:control()})
  }
  const w=field.clientWidth,h=field.clientHeight,d=Math.min(devicePixelRatio,2)
@@ -445,3 +526,4 @@ function draw(){
  const shade=c.createLinearGradient(0,h*.68,0,h);shade.addColorStop(0,'#0c0d2100');shade.addColorStop(1,'#09091a');c.fillStyle=shade;c.fillRect(0,0,w,h)
 }
 draw()
+
