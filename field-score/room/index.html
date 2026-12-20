@@ -35,6 +35,11 @@ header button,header .loader{font-size:13px;padding:11px 12px}
 #editor .grid{max-height:290px}
 @media(max-width:470px){header small{display:none}main{padding-top:0}header button,header .loader{padding:10px 9px}}
 #lyrics{margin-top:16px;background:#212027;padding:14px;border-radius:14px;line-height:1.55}summary{cursor:pointer}textarea{width:100%;font:16px system-ui;background:#101015;color:white;border-radius:10px;padding:10px;margin-bottom:8px}#line{border-left:3px solid var(--c);font-size:19px;padding:8px 12px;overflow-wrap:anywhere}#promptText{color:#ccc}#copyPrompt{margin-top:10px}#lyricStatus:empty{display:none}#voice{overflow-wrap:anywhere} #tools #freeze{display:none}
+#scene #outline,#labels{position:absolute;inset:0;width:100%;height:100%;max-height:none;pointer-events:none;object-fit:fill}
+#outline{filter:drop-shadow(0 1px 2px #001a18)}
+#labels span{position:absolute;transform:translate(-50%,-50%);font-size:11px;padding:4px 7px;color:#bdffea;background:#081d1ddd;border:1px solid #70e9cc;border-radius:12px;white-space:nowrap}
+#vision{text-align:center;color:#94e8d1;font-size:12px;padding-top:8px}
+#scene.camera video,#scene.photo canvas:first-of-type{max-height:54svh}
 </style>
 <main><header><b>Room<span style="color:var(--c)">.</span></b><small>FIELD SCORE</small><button class="push" id="camera">Camera</button><label class="loader">Photo<input type="file" id="photo" accept="image/*,.heic,.heif,.avif,.webp,.tif,.tiff,.jfif,.bmp,.gif,.png,.jpg,.jpeg"></label><button id="play">▶ Play</button></header>
 <div id="scene">
@@ -55,8 +60,8 @@ header button,header .loader{font-size:13px;padding:11px 12px}
 <g fill="#161d2c"><path d="M59 252Q93 126 18 83Q6 144 59 165Q39 72 85 49Q107 119 64 152Q107 96 130 127Q125 155 69 169Q115 154 110 193Q68 212 57 183Q11 192 1 139Q50 147 59 204Z"/><path d="M26 217h64l-9 77H38z"/></g>
 <path stroke="#191427" stroke-width="10" d="M255 308l-8 49m151-49 9 49m-82-47v30"/><ellipse cx="327" cy="305" rx="116" ry="25" fill="#21172a"/><ellipse cx="327" cy="298" rx="116" ry="24" fill="#ac6055"/><path fill="#20192a" d="M505 232h81v85h-81z"/><circle cx="546" cy="276" r="32" fill="#0d1020" stroke="#654059" stroke-width="4"/><circle cx="546" cy="276" r="13" fill="#453348"/>
 <rect width="600" height="365" filter="url(#grain)" opacity=".09"/></svg>
-<video playsinline muted autoplay hidden id="feed"></video><canvas hidden></canvas><div id="pins"></div><div hidden id="hold"></div></div>
-<div class="row" id="tools" hidden><button id="freeze" hidden>Hold frame</button><button id="scan">Find objects</button><button id="add">＋ Place pin</button><button id="demo">Demo room</button></div>
+<video playsinline muted autoplay hidden id="feed"></video><canvas hidden></canvas><canvas id="outline" hidden></canvas><div id="labels"></div><div id="pins"></div><div hidden id="hold"></div></div>
+<div id="vision" hidden></div><div class="row" id="tools" hidden><button id="freeze" hidden>Hold frame</button><button id="scan">Find objects</button><button id="add">＋ Place pin</button><button id="demo">Demo room</button></div>
 <div id="tip" role="status">Open Camera and hold an object, or press Play to try this room.</div>
 <div id="line" hidden></div><div id="tracks"></div>
 <section class="panel"><div class="row"><div><h2 id="name"></h2><div id="voice"></div></div><button class="push" id="mute">Mute</button><button id="solo">Solo</button></div>
@@ -70,7 +75,7 @@ header button,header .loader{font-size:13px;padding:11px 12px}
 <div id="verseBox" hidden><textarea id="verse" autocomplete="off" spellcheck="false" maxlength="2400" rows="5" placeholder="One approved line per row" aria-label="Lyrics"></textarea>
 <div class="row"><select id="bars" aria-label="Bars per line"><option value="1">1 bar</option><option selected value="2">2 bars</option><option value="4">4 bars</option></select><button id="cue">Cue lyrics</button><button id="erase">Erase</button></div></div>
 <p id="lyricStatus" role="status"></p></details>
-<footer>Room 02 · <a href="../">Field Score</a><br>Camera and photo processing happens in this tab. Live pins follow visual details and can drift. Freeze keeps the current frame. Find objects downloads a detection model and processes the image on this device. Switching rooms resets the mix. Use headphones for stereo.</footer></main>
+<footer>Room 03 · <a href="../">Field Score</a><br>Camera and photo processing happens in this tab. Camera and Photo download vision models. Names are suggestions. The selected outline can drift with movement. Freeze locks the view. Switching rooms resets the mix. Use headphones for stereo.</footer></main>
 <script>
 const $=s=>document.querySelector(s),all=s=>[...document.querySelectorAll(s)],id=s=>$('#'+s)
 const colors=['#ffc77e','#bfa5ff','#8ce0cb','#f69cba','#9bd3ff','#def294','#ffa296','#e4cdff']
@@ -346,6 +351,7 @@ function render(){
   if(id('scene').className==='demo')return
   btn(list,(i+1)+' '+t.name,choose,t===sel)
  })
+ paintOutline();showHits()
  if(!sel)return
  const t=sel
  if(live()){
@@ -423,7 +429,7 @@ function render(){
 id('mute').onclick=()=>{sel.mute=!sel.mute;mix(sel);render()}
 id('solo').onclick=()=>{solo=solo===sel?null:sel;if(solo)sel.mute=false;tracks.forEach(mix);render()}
 function reset(photo){
- repin=null;serial=0;version++;id('play').disabled=false;stop();tracks=[];solo=sel=null;tab=0;placing=false
+ clearTimeout(scanTimer);hits=[];preview=null;layer.source=null;cancelHold();repin=null;serial=0;version++;id('play').disabled=false;stop();tracks=[];solo=sel=null;tab=0;placing=false
  id('tools').hidden=!photo;id('art').hidden=photo;$('canvas').hidden=!photo
  id('scene').classList.toggle('photoMode',photo);id('scan').disabled=false;id('add').classList.remove('on')
 }
@@ -447,7 +453,7 @@ function mode(which){
  id('art').style.display=demo?'block':'none'
  still.hidden=which!=='photo';video.hidden=!cam
  id('scene').className=which
- id('tools').hidden=demo;id('scan').hidden=cam;id('add').hidden=cam
+ id('tools').hidden=demo;statusText.hidden=demo;id('scan').hidden=false;id('add').hidden=cam
  id('freeze').hidden=!cam;id('hold').hidden=true
 }
 function freeze(){
@@ -455,7 +461,7 @@ function freeze(){
  if(video.videoWidth)drawImage(video,video.videoWidth,video.videoHeight)
  repin=null;closeCamera();mode('photo')
  tracks.forEach(t=>{t.lost=false;t.patch=null})
- placing=false;render();tip('Frame held. The camera is off. Hold a spot to add another part.')
+ placing=false;render();startVision();tip('Frame held. The camera is off. Hold a spot to add another part.')
 }
 id('freeze').onclick=freeze
 camera.onclick=async()=>{
@@ -472,8 +478,8 @@ camera.onclick=async()=>{
   reset(true);stream=local;mode('camera');render()
   camera.disabled=false;camera.textContent='Freeze'
   local.getVideoTracks()[0].onended=()=>{if(stream===local)freeze()}
-  tip('Hold an object until the ring fills. Pick a sound below and press Play.')
-  lastFrame=0;follow(0)
+  tip('Tap a name or hold an object to trace it. Pick a sound below.')
+  lastFrame=0;follow(0);startVision()
  }catch(err){
   local?.getTracks().forEach(t=>t.stop())
   if(token===opening){closeCamera();tip(err.name==='NotAllowedError'?'Camera blocked. Allow access in site settings or use Photo.':'Camera unavailable. Try Photo or close other camera apps.')}
@@ -524,7 +530,7 @@ id('photo').onchange=async e=>{
   const image=await readPhoto(file)
   if(req!==photoRequest){image.close?.();return}
   drawImage(image,image.naturalWidth||image.width,image.naturalHeight||image.height);image.close?.()
-  closeCamera();reset(true);mode('photo');render();id('add').click()
+  closeCamera();reset(true);mode('photo');render();id('add').click();startVision()
  }catch{if(req===photoRequest)tip('Could not read '+file.name+'. Try a JPEG or PNG export. RAW and some high-resolution formats need conversion.')}
 }
 function add(name,x,y){
@@ -536,20 +542,23 @@ id('add').onclick=()=>{
  tip(placing?'Tap anywhere to place a sound, or use Find objects.':'Hold another object or tap a marker to edit it.')
 }
 function place(x,y,patch){
- if(repin&&tracks.includes(repin)){
-  sel=repin;repin=null;Object.assign(sel,{x,y,patch,lost:false});render();tip('Moved '+sel.name+'.');return
- }
- if(tracks.length>=8)return tip('Eight tracks in use. Remove one in Mixer to add another.')
- const t=add('Part '+(++serial),x,y)
- t.patch=patch;t.mute=true;t.pending=true
- sel=t;tab=0;placing=false;id('add').classList.remove('on')
- render();tip('Choose a profile for '+t.name+'. Tap its name to rename it.')
- $('.panel').scrollIntoView({block:'nearest',behavior:'smooth'})
+ const h=match(x,y),moving=repin&&tracks.includes(repin)
+ const existing=tracks.find(t=>!t.lost&&Math.hypot(x-t.x,y-t.y)<5)
+ if(!moving&&existing){sel=existing;tab=0;render();return}
+ if(!moving&&tracks.length>=8)return tip('Eight tracks in use. Remove one in Mixer to add another.')
+ const t=moving?repin:add(h?.name||'Sound '+(++serial),x,y)
+ if(!moving){t.mute=true;t.pending=true}
+ Object.assign(t,{x,y,patch,lost:false,misses:0,kind:h?.name})
+ sel=t;repin=null;tab=0;placing=false;id('add').classList.remove('on')
+ if(live())anchor(t);t.shape=cut(snapshot(),t);lastMask=performance.now()
+ render();tip(moving?'Moved '+t.name+'.':'Choose a sound below. Tap '+t.name+' in the editor to rename it.')
+ if(t.shape)statusText.textContent=t.shape.ai?'Object outline':'Color outline'
+ else statusText.textContent='No clear outline · Try another point or freeze'
 }
 id('name').onclick=()=>{
  if(!sel)return
  const s=prompt('Name this object',sel.name)?.trim()
- if(s){sel.name=s.slice(0,20);render()}
+ if(s){sel.renamed=true;sel.name=s.slice(0,20);render()}
 }
 function cancelHold(){
  clearTimeout(holdTimer);down=null;id('hold').hidden=true
@@ -564,12 +573,12 @@ pins.onpointerdown=e=>{
  holdTimer=setTimeout(()=>{
   cancelHold()
   const patch=live()?capture(x,y):null
-  if(live()&&!patch)return tip('Try holding a more detailed edge, away from the edge of the screen.')
+  
   place(x,y,patch)
  },440)
 }
 pins.onpointermove=e=>{if(down&&Math.hypot(e.clientX-down.cx,e.clientY-down.cy)>15)cancelHold()}
-pins.onpointerup=()=>{const p=down;cancelHold();if(p&&placing&&!live())place(p.x,p.y,null)}
+pins.onpointerup=()=>{const p=down;cancelHold();if(p&&(placing&&!live()||match(p.x,p.y)))place(p.x,p.y,live()?capture(p.x,p.y):null)}
 pins.onpointercancel=pins.onlostpointercapture=cancelHold
 // Sparse luminance matching, bounded work per frame. No video frames leave the device.
 const thumb=document.createElement('canvas'),read=thumb.getContext('2d',{willReadFrequently:true})
@@ -594,8 +603,16 @@ function capture(x,y){
  if(patch.reduce((s,v)=>s+(v-mean)**2,0)<49*36)return null
  return patch.map(v=>v-mean)
 }
+function anchor(t){
+ t.dx=t.dy=0
+ if(t.patch)return
+ for(const r of [4,8,12])for(const [u,v] of [[0,1],[1,0],[0,-1],[-1,0]]){
+  const patch=capture(t.x+r*u,t.y+r*v)
+  if(patch){t.patch=patch;t.dx=r*u;t.dy=r*v;return}
+ }
+}
 function locate(t,wide){
- const cx=Math.round(t.x*W/100),cy=Math.round(t.y*H/100)
+ const cx=Math.round((t.x+(t.dx||0))*W/100),cy=Math.round((t.y+(t.dy||0))*H/100)
  const ref=t.patch
  let err=Infinity,bx=cx,by=cy
  function search(x0,y0,r,stride){
@@ -612,10 +629,10 @@ function locate(t,wide){
  search(cx,cy,wide?Math.max(W,H):16,1)
  const variance=ref.reduce((a,b)=>a+b*b,0)/49
  t.lost=err>Math.min(650,variance*(wide?.26:.54))
- if(!t.lost){t.x=100*bx/W;t.y=100*by/H}
+ if(!t.lost){t.x=Math.min(100,Math.max(0,100*bx/W-(t.dx||0)));t.y=Math.min(100,Math.max(0,100*by/H-(t.dy||0)))}
 }
 function position(t,p){
- p.hidden=!!t.lost
+ p.hidden=!!t.lost&&t.misses>15
  p.style.left=t.x+'%';p.style.top=t.y+'%'
  p.style.setProperty('--shift',t.x<18?'0%':t.x>82?'-100%':'-50%')
 }
@@ -627,36 +644,158 @@ function follow(ms){
  if(!sampleFrame())return
  tracks.forEach((t,i)=>{
   if(!t.patch||t.lost&&round%tracks.length!==i)return
-  locate(t,t.lost);position(t,pins.children[i])
+  locate(t,t.lost);t.misses=t.lost?(t.misses||0)+1:0;position(t,pins.children[i])
  })
+ paintOutline()
 }
 function script(src){
  return new Promise((resolve,reject)=>{const s=document.createElement('script');s.src=src;s.onload=resolve;s.onerror=reject;document.head.append(s)})
 }
-id('scan').onclick=async()=>{
- const token=version,c=$('canvas')
- if(playing)return tip('Stop playback before scanning to keep the groove uninterrupted.')
- if(tracks.length>=8)return tip('Eight parts already in use.')
- id('scan').disabled=true;id('play').disabled=true
- tip('Looking for objects on this device… First scan downloads the model.')
- try{
-  if(!window.tf)await script('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js')
-  if(!window.cocoSsd)await script('https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js')
-  model??=await cocoSsd.load({base:'lite_mobilenet_v2'})
-  if(token!==version)return
-  const hits=await model.detect(c,16,.49)
-  if(token!==version)return
-  const before=tracks.length
-  for(const h of hits){
-   const [l,y,w,z]=h.bbox,xp=100*(l+w/2)/c.width,yp=100*(y+z/2)/c.height
-   if(h.class==='person'||tracks.length>=8||tracks.some(t=>Math.abs(t.x-xp)<21&&Math.abs(t.y-yp)<14))continue
-   const t=add(h.class.slice(0,12),xp,yp);sel??=t
-  }
-  if(placing&&tracks.length)id('add').click()
-  render();tip(tracks.length>before?'Added '+(tracks.length-before)+' parts. Use Place pin for anything missing.':'No new objects found. Use Place pin to add your own.')
- }catch{if(token===version)tip('Detection unavailable. Place a pin manually to play.')}
- finally{if(token===version){id('scan').disabled=false;id('play').disabled=false}}
+// Keep recognition separate from the audio clock. Only the selected silhouette is refreshed.
+const layer=id('outline'),statusText=id('vision'),labels=id('labels')
+let hits=[],detector,segmenter,boot,scanTimer,preview,lastMask=0,loadError=''
+const root='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14'
+const storage='https://storage.googleapis.com/mediapipe-models/'
+function loadVision(){
+ if(boot)return boot
+ loadError=''
+ return boot=(async()=>{
+  const api=await import(root+'/vision_bundle.mjs')
+  const files=await api.FilesetResolver.forVisionTasks(root+'/wasm')
+  const opts=path=>({baseOptions:{modelAssetPath:storage+path,delegate:'CPU'}})
+  try{detector??=await api.ObjectDetector.createFromOptions(files,{
+   ...opts('object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite'),maxResults:12,scoreThreshold:.38
+  })}catch(e){console.warn(e);loadError='Names offline'}
+  try{segmenter??=await api.InteractiveSegmenter.createFromOptions(files,{
+   ...opts('interactive_segmenter/magic_touch/float32/1/magic_touch.tflite'),outputCategoryMask:true,outputConfidenceMasks:false
+  })}catch(e){console.warn(e);loadError=detector?'Edge mode':'Vision offline'}
+ })().catch(e=>{loadError='Vision offline';console.warn(e)})
 }
+function snapshot(){
+ const src=live()?video:still,w=live()?video.videoWidth:src.width,h=live()?video.videoHeight:src.height
+ if(!w||!h)return
+ const c=document.createElement('canvas'),scale=Math.min(1,480/Math.max(w,h))
+ c.width=Math.round(w*scale);c.height=Math.round(h*scale)
+ c.getContext('2d',{willReadFrequently:true}).drawImage(src,0,0,c.width,c.height)
+ return c
+}
+// Keep only the connected component under the finger. Fallback uses color and local edges.
+function region(c,x,y,mask){
+ const w=c.width,h=c.height,n=w*h,seed=Math.min(h-1,Math.floor(y*h/100))*w+Math.min(w-1,Math.floor(x*w/100))
+ const pixels=mask?null:c.getContext('2d').getImageData(0,0,w,h).data
+ const seen=new Uint8Array(n),q=new Int32Array(n)
+ let count=1
+ q[0]=seed;seen[seed]=1
+ function dist(i,j){
+  i*=4;j*=4
+  return Math.abs(pixels[i]-pixels[j])+Math.abs(pixels[i+1]-pixels[j+1])+Math.abs(pixels[i+2]-pixels[j+2])
+ }
+ function visit(i,j){
+  if(seen[j]||(mask?mask[j]!==mask[seed]:dist(i,j)>78||dist(seed,j)>160))return
+  seen[j]=1;q[count++]=j
+ }
+ for(let a=0;a<count;a++){
+  const i=q[a]
+  if(i%w)visit(i,i-1)
+  if(i%w<w-1)visit(i,i+1)
+  if(i>=w)visit(i,i-w)
+  if(i<n-w)visit(i,i+w)
+ }
+ if(count<n*.0008||count>n*.88)return null
+ const out=document.createElement('canvas');out.width=w;out.height=h
+ const ctx=out.getContext('2d'),im=ctx.createImageData(w,h),d=im.data
+ for(let a=0;a<count;a++){
+  const i=q[a],k=i*4
+  const edge=i%w<2||i%w>=w-2||!seen[i-2]||!seen[i+2]||!seen[i-2*w]||!seen[i+2*w]
+  d[k]=edge?190:34;d[k+1]=255;d[k+2]=217;d[k+3]=edge?255:50
+ }
+ ctx.putImageData(im,0,0)
+ return {out,x,y,seen,ai:!!mask}
+}
+function cut(c,t){
+ if(!c)return
+ let shape
+ if(segmenter)try{
+  segmenter.segment(c,{keypoint:{x:t.x/100,y:t.y/100}},r=>{
+   const m=r.categoryMask
+   if(!m)return
+   const pixels=m.getAsUint8Array()
+   if(m.width===c.width&&m.height===c.height)shape=region(c,t.x,t.y,pixels)
+   else{
+    const scaled=new Uint8Array(c.width*c.height)
+    for(let i=0;i<scaled.length;i++)scaled[i]=pixels[Math.floor(Math.floor(i/c.width)*m.height/c.height)*m.width+Math.floor(i%c.width*m.width/c.width)]
+    shape=region(c,t.x,t.y,scaled)
+   }
+  })
+ }catch(e){console.warn(e);segmenter=null;loadError='Edge mode'}
+ return shape||region(c,t.x,t.y)
+}
+function paintOutline(){
+ const t=sel||preview,s=t?.shape
+ layer.hidden=!s||!!(t.lost&&t.misses>4)
+ if(layer.hidden)return
+ if(layer.source!==s){
+  layer.width=s.out.width;layer.height=s.out.height
+  layer.getContext('2d').drawImage(s.out,0,0);layer.source=s
+ }
+ layer.style.transform='translate('+(t.x-s.x)+'%,'+(t.y-s.y)+'%)'
+}
+function showHits(){
+ labels.replaceChildren()
+ for(const h of hits){
+  if(tracks.some(t=>!t.lost&&inside(h,t.x,t.y)))continue
+  const b=document.createElement('span');b.textContent=h.name
+  b.style.left=Math.max(20,Math.min(80,h.x))+'%';b.style.top=Math.max(6,Math.min(94,h.y))+'%'
+  labels.append(b)
+ }
+}
+function inside(h,x,y){return Math.abs(x-h.x)<=h.w/2&&Math.abs(y-h.y)<=h.h/2}
+function match(x,y){return hits.filter(h=>inside(h,x,y)).sort((a,b)=>a.w*a.h-b.w*b.h)[0]}
+function scanFrame(){
+ clearTimeout(scanTimer)
+ if(id('scene').className==='demo')return
+ if(live())scanTimer=setTimeout(scanFrame,playing?950:550)
+ if(document.hidden||down||live()&&video.getBoundingClientRect().bottom<0)return
+ const c=snapshot();if(!c)return
+ if(detector)try{
+  hits=detector.detect(c).detections.flatMap(d=>{
+   const b=d.boundingBox,k=d.categories[0],name=k.categoryName
+   if(!name||name==='person')return []
+   return [{name,x:100*(b.originX+b.width/2)/c.width,y:100*(b.originY+b.height/2)/c.height,w:100*b.width/c.width,h:100*b.height/c.height}]
+  }).slice(0,6)
+ }catch(e){console.warn(e);detector=null;hits=[];loadError='Names offline'}
+ const used=new Set()
+ let renamed=false
+ for(const t of tracks){
+  if(!t.kind&&!t.renamed&&!t.lost){
+   const found=match(t.x,t.y)
+   if(found&&!used.has(found)){t.kind=found.name;t.name=found.name[0].toUpperCase()+found.name.slice(1);renamed=true}
+  }
+  const distance=h=>Math.hypot(t.x-h.x,t.y-h.y)
+  const h=hits.filter(h=>!used.has(h)&&h.name===t.kind&&distance(h)<(t.lost?31:18)).sort((a,b)=>distance(a)-distance(b))[0]
+  if(!h)continue
+  used.add(h)
+  if(live()&&(t.lost||!t.patch)){
+   t.x=h.x;t.y=h.y;t.patch=capture(t.x,t.y);anchor(t);t.lost=false;t.misses=0
+   position(t,pins.children[tracks.indexOf(t)])
+  }
+ }
+ if(renamed)render();else showHits()
+ const now=performance.now()
+ if(!sel){const h=hits[0];if(h&&preview?.name===h.name&&Math.hypot(h.x-preview.x,h.y-preview.y)<5)h.shape=preview.shape;preview=h}
+ const target=sel||preview
+ if(target&&!target.lost&&(!target.shape||!live()||now-lastMask>1500)){
+  target.shape=cut(c,target);lastMask=now
+ }
+ paintOutline()
+ statusText.textContent=[loadError,detector?(hits.length?hits.length+' found':'No names yet'):'',target?.shape?.ai?'Object outline':target?.shape?'Color outline':sel?'Hold a clearer edge':'Hold to outline'].filter(Boolean).join(' · ')
+}
+function startVision(){
+ const token=version
+ statusText.textContent='Loading local vision… You can hold now.'
+ loadVision().then(()=>{if(version===token)scanFrame()})
+}
+id('scan').onclick=()=>{if(loadError)boot=null;startVision()}
 const promptTemplate=id('promptText').textContent
 function tempoPrompt(){id('promptText').textContent=promptTemplate.replace('TEMPO',id('tempo').value)}
 tempoPrompt();id('tempo').addEventListener('change',tempoPrompt)
