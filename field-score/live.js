@@ -4,11 +4,49 @@ import {Journey} from './journey.mjs?v=6'
 import {clearRoute,renderRoute} from './route.mjs?v=6'
 let demo=false,step=0
 const circuit=[[0,0],[0,36],[0,72],[0,108],[0,144],[36,144],[72,144],[72,108],[72,72],[72,36],[36,36],[0,0]]
+let reader=null,fix=null,retry=0,updated=0,requested=0
+let terrain=[0,0,0,0],blend=[0,0,0,0]
+const landNames=['Water','Woodland','Park','Main road']
+function showLand(values){
+ terrain=values
+ updated=now()
+ const labels=landNames.filter((_,i)=>values[i]>.15)
+ $('habitat').textContent=(demo?'Sample · ':'')+(labels.join(' + ')||'Open space')
+}
+function clearLand(){
+ reader?.terminate();reader=null;clearTimeout(retry);retry=0;requested=updated=0
+ terrain=[0,0,0,0];$('habitat').textContent='Movement only'
+}
+function queryLand(){
+ if(!fix||!reader)return
+ requested=now()
+ reader.postMessage(fix)
+}
+function unavailableLand(){
+ $('habitat').textContent='Map unavailable · music continues'
+ clearTimeout(retry);retry=setTimeout(()=>{retry=0;queryLand()},30000)
+}
+document.getElementById('sense').onchange=e=>{
+ clearLand()
+ if(!e.target.checked)return
+ try{
+  reader=new Worker('land.js?v=7')
+  reader.onmessage=({data})=>{
+   if(data){clearTimeout(retry);retry=0;showLand(data)}
+   else unavailableLand()
+  }
+  reader.onerror=()=>{$('habitat').textContent='Map unavailable · music continues';reader?.terminate();reader=null}
+  $('habitat').textContent='Reading nearby map…'
+  queryLand()
+ }catch{$('habitat').textContent='Map unavailable · music continues'}
+}
 function advance(){
  const [x,y]=circuit[step]
  const label=journey.fix({latitude:y/111320,longitude:x/111320,accuracy:4},step*15)
  if(step)journey.last=now()
  $('position').textContent=step===circuit.length-1?'Sample complete · back at the start':label
+ $('senseOption').hidden=true
+ showLand([[0,0,0,.9],[0,0,.3,1],[0,.1,.85,.35],[0,.6,1,0],[.1,1,.4,0],[.6,.85,.1,0],[1,.4,0,0],[1,0,.25,0],[.6,0,1,0],[0,.25,.9,.2],[0,0,.2,.8],[0,0,0,.9]][step])
  renderRoute(journey,true);step++
 }
 document.getElementById('sample').onclick=()=>{
@@ -20,6 +58,7 @@ document.getElementById('sample').onclick=()=>{
 let journey=new Journey(),watch=null,watchId=0,gesture=0
 function forget(){
  demo=false;$('sample').disabled=false;clearRoute();press('sample',false);$('sample').textContent='Sample walk'
+ clearLand();fix=null;$('sense').checked=false;$('senseOption').hidden=false
  watchId++
  if(watch!==null)navigator.geolocation.clearWatch(watch)
  watch=null;journey.resetRoute();press('location',false)
@@ -38,7 +77,12 @@ document.getElementById('location').onclick=()=>{
  press('location',true);$('location').textContent='Location on'
  try{
   watch=navigator.geolocation.watchPosition(p=>{
-   if(token===watchId){$('position').textContent=journey.fix(p.coords,now());renderRoute(journey)}
+   if(token===watchId){$('position').textContent=journey.fix(p.coords,now());renderRoute(journey)
+    if(p.coords.accuracy<=30){
+     fix={latitude:p.coords.latitude,longitude:p.coords.longitude}
+     if(reader&&now()-requested>2&&!retry)queryLand()
+    }
+   }
   },e=>{
    if(token!==watchId)return
    if(e.code===1){forget();$('position').textContent='Location denied · motion still works.'}
@@ -46,13 +90,13 @@ document.getElementById('location').onclick=()=>{
   },{enableHighAccuracy:true,maximumAge:3000,timeout:20000})
  }catch{forget();$('position').textContent='Location unavailable · motion still works.'}
 }
-function motifNote(t,note,d){
+function motifNote(t,note,d,volume=1){
  const hz=440*2**((note-69)/12)
  for(const [ratio,level,tail] of [[1,.047,12],[2.002,.012,6],[3.01,.005,3]]){
   const osc=ctx.createOscillator(),amp=ctx.createGain()
   osc.frequency.value=hz*ratio
   amp.gain.setValueAtTime(0,t)
-  amp.gain.linearRampToValueAtTime(level,t+.045)
+  amp.gain.linearRampToValueAtTime(level*volume,t+.045)
   amp.gain.exponentialRampToValueAtTime(.00001,t+d*tail)
   osc.connect(amp).connect(stereo)
   osc.start(t);osc.stop(t+d*tail+.01)
@@ -66,7 +110,7 @@ let seed=[5,0,4,0,6,0,4,1,5,0,4,0,6,0,4,0],ready=false,queue=[],pending=false,st
 const samples=new Float32Array(1024),beats=seed.map(()=>$('beats').appendChild(document.createElement('b')))
 const msg=s=>$('msg').textContent=s
 const press=(id,b)=>$(id).setAttribute('aria-pressed',String(b))
-const control=()=>({energy,tilt,turn,room,accent})
+const control=()=>({energy:clamp(energy+.15*blend[3]-.08*blend[1]),tilt,turn,room:clamp(room+.12*blend[0]),accent})
 let yawInput=0,swell=0,turnReady=true
 const ease=(a,b,dt,tau)=>a+(b-a)*(-Math.expm1(-dt/tau))
 const dead=(x,min,span)=>Math.sign(x)*clamp((Math.abs(x)-min)/span)
@@ -119,6 +163,9 @@ async function listen(){
  }catch{if(id===streamToken){mute();msg('Microphone unavailable. Motion and touch still work.')}}
 }
 function update(dt,t){
+ if(!demo&&updated&&t-updated>55){updated=0;terrain=[0,0,0,0];$('habitat').textContent='Waiting for a fresh map fix'}
+ for(let i=0;i<4;i++)blend[i]=ease(blend[i],terrain[i],dt,2.6)
+ const [water,wood,park,road]=blend
  const manual=pressed||t-release<.8,live=wantMotion&&t-lastMotion<1
  if(analyser){
   analyser.getFloatTimeDomainData(samples)
@@ -141,8 +188,8 @@ function update(dt,t){
  if(!ctx)return
  const at=ctx.currentTime
  stereo.pan.setTargetAtTime(clamp(tilt*.62+turn*.32,-1,1),at,.32)
- filter.frequency.setTargetAtTime(470+Math.pow(energy,1.2)*7500+(1+tilt)*940+room*1400,at,.45)
- send.gain.setTargetAtTime(.065+.42*Math.abs(turn)+.08*room,at,.38)
+ filter.frequency.setTargetAtTime(470+Math.pow(energy,1.2)*7500+(1+tilt)*940+room*1400+park*1200+water*650-wood*(1+tilt)*360,at,.45)
+ send.gain.setTargetAtTime(.065+.42*Math.abs(turn)+.08*room+.30*water+.12*wood,at,.38)
  drums.gain.setTargetAtTime(.011+.88*clamp((energy-.05)*1.55)+accent*.04,at,.55)
 }
 function sound(buf,t,offset,length,speed,gain,pan,dest,fade){
@@ -162,12 +209,23 @@ function bass(t,key,d){
  s.connect(g).connect(drums);s.start(t);s.stop(t+d*5)
 }
 function texture(t,d,slot){
- const buf=(fresh&&slot===0)?fresh:pads[part]
- if(!buf)return
+ const buf=(fresh&&slot===0)?fresh:(pads[part]||pads.find(Boolean))
+ if(!buf){motifNote(t,slot?57:50,d*1.8,.74);return}
  const pitch=register>0?7:register<0?-5:0
  const speed=2**(pitch/12),len=Math.min(12*d,(buf.duration-.05)/speed)
  const offset=clamp(.43+tilt*.26+.23*Math.sin(index*.072)+turn*.1)*Math.max(0,buf.duration-speed*len-.03)
- sound(buf,t,offset,len,speed,.48,slot===0?-.12:.12,stereo,d*3.8)
+ const [water,wood,park,road]=blend
+ const colors=[wood,road,water+park*.65]
+ const total=colors.reduce((a,b)=>a+b,0)
+ const share=.56*Math.min(1,total)
+ let left=.48
+ colors.forEach((strength,i)=>{
+  if(!pads[i]||pads[i]===buf||strength<.025)return
+  const gain=.48*share*strength/total
+  left-=gain
+  sound(pads[i],t,Math.min(offset,Math.max(0,pads[i].duration-len*speed-.03)),len,speed,gain,slot?-.29:.29,stereo,d*3.8)
+ })
+ sound(buf,t,offset,len,speed,left,slot===0?-.12:.12,stereo,d*3.8)
 }
 function schedule(t){
  const slot=index%16
@@ -188,18 +246,24 @@ function schedule(t){
  const d=15/bpm
  const shift=register>0?7:register<0?-5:0
  for(const hit of journey.line)if(hit.at===index%64)motifNote(t,hit.note+shift,d)
+ // Answer the existing theme without triggering a new section.
+ const [water,wood,park,road]=blend
+ if(slot===10&&water>.1)motifNote(t,69+shift,d*1.5,water*.46)
+ if(slot===6&&wood>.1&&index%32===6)motifNote(t,53+shift,d*1.35,wood*.6)
+ if(slot===12&&park>.1&&index%32===28)motifNote(t,72+shift,d,park*.48)
+ if(slot===14&&road>.1&&energy>.15)motifNote(t,50+shift,d*.45,road*.64)
  if(slot%8===0)texture(t,d,slot)
  let mask=index<16?seed[slot]:(queue.shift()??steps[slot]??seed[slot])
  steps[slot]=mask
  if(ready&&!pending&&queue.length<2){pending=true;kit.postMessage(control())}
  const hitTime=t+(slot%2?d*(.045+.11*room):0)
  const velocity=.8+.2*Math.random()
- for(let k=0;k<9;k++)if(mask&(1<<k)){
+ for(let k=0;k<9;k++)if(bank[k]&&(mask&(1<<k))){
   const amp=[.76,.48,.16,.19,.42,.38,.38,.13,.17][k]
-  sound(bank[k],hitTime+(k===1?.011:0),0,k===2?.18:1.65,1+tilt*.038,velocity*amp*(slot%2?.72:1),[0,.08,-.31,-.26,.42,0,-.38,.5,.46][k],kitLevel,.001)
+  sound(bank[k],hitTime+(k===1?.011:0),0,k===2?.18:1.65,1+tilt*.038,velocity*amp*(1-.28*water-.19*wood+.09*road)*(slot%2?.72:1),[0,.08,-.31,-.26,.42,0,-.38,.5,.46][k],kitLevel,.001)
  }
  if(mask&1||slot===0)bass(t,journey.bass+shift,d)
- if(reply&&slot%4===0){
+ if(reply&&slot%4===0&&pads[part]){
   const buf=pads[part]
   for(let k=0;k<3;k++)sound(buf,t+k*d,.32+k*.16,d*1.9,2**((reply*[0,7,12][k])/12),.16,reply*.45,stereo,.105)
   reply=0
@@ -257,7 +321,7 @@ async function deep(){
  }catch{fail()}
 }
 function stop(){
- forget();gesture=0;journey=new Journey();$('section').textContent='Opening'
+ forget();blend=[0,0,0,0];gesture=0;journey=new Journey();$('section').textContent='Opening'
  session++;clearInterval(loop);stopDeep();disableMotion();mute()
  kit?.terminate();kit=null;ready=pending=false;queue=[];steps=[]
  if(ctx){
@@ -301,11 +365,13 @@ async function start(useMotion=true){
   }catch{unavailable()}
   const decode=async path=>{const res=await fetch(path);if(!res.ok)throw Error(path);return ac.decodeAudioData(await res.arrayBuffer())}
   const files=[...Array.from({length:9},(_,i)=>'drums/'+i+'.wav'),'pad2.mp3','pad0.mp3','pad4.mp3']
-  const all=await Promise.all(files.map(decode))
+  bank=[];pads=[]
+  const fill=i=>decode(files[i]).then(buf=>{if(id===session){if(i<9)bank[i]=buf;else pads[i-9]=buf}}).catch(()=>{if(id===session)msg("Some sounds unavailable · playing with the loaded instruments.")})
+  ;[9,0,1,2,10,11,3,4,5,6,7,8].forEach(fill)
   await resumed
   if(id!==session)return
-  bank=all.slice(0,9);pads=all.slice(9)
-  index=0;started=now();next=ac.currentTime+.07
+
+  index=0;started=now();next=ac.currentTime+.025
   if($('msg').textContent.startsWith('Loading'))msg('Drag across the landscape to play.')
   tick();loop=setInterval(tick,25)
  }catch(e){if(id===session){stop();msg('Could not start audio. Check your connection and try again.')}}
