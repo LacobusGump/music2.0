@@ -13,7 +13,7 @@ header{position:sticky;top:0;z-index:5;background:#101013;padding:10px 0;margin:
 header button,header .loader{font-size:13px;padding:11px 12px}
 .loader{display:block;position:relative;cursor:pointer;padding:12px;border:1px solid #ffffff38;border-radius:12px;background:#292830;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .loader input{position:absolute;inset:0;width:100%;height:100%;opacity:.001;cursor:pointer}
-#editor .loader{margin-bottom:9px}
+#editor .loader{margin:10px 0 0}
 #scene.photo,#scene.camera{width:fit-content;max-width:100%;margin:auto}
 #scene.photo canvas,video{display:block;width:auto;height:auto;max-width:100%;max-height:47svh}
 #pins{touch-action:none;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
@@ -60,7 +60,7 @@ main{padding-bottom:calc(50px + env(safe-area-inset-bottom))}
 <p>On iPhone, open this page in Safari. Tap Share, then Add to Home Screen. Turn on Open as Web App if shown and tap Add.</p>
 <p>On Android, open the Chrome menu and choose Add to Home screen or Install app. On a computer, use the install option in your browser if available.</p>
 <button id="getRoom" class="primary" hidden>Install Room</button>
-<p>Room opens from its own icon. Connect to the internet for samples and object recognition. This web edition uses camera tracking without native ARKit.</p>
+<p>Room requests the rear camera on launch. You can also use Photo or Demo room. Connect to the internet for samples and object recognition. This web edition uses camera tracking without native ARKit.</p>
 </details>
 <div id="scene">
 <svg id="art" viewBox="0 0 600 365" xmlns="http://www.w3.org/2000/svg" aria-label="A listening room at sunset">
@@ -95,20 +95,135 @@ main{padding-bottom:calc(50px + env(safe-area-inset-bottom))}
 <div id="verseBox" hidden><textarea id="verse" autocomplete="off" spellcheck="false" maxlength="2400" rows="5" placeholder="One approved line per row" aria-label="Lyrics"></textarea>
 <div class="row"><select id="bars" aria-label="Bars per line"><option value="1">1 bar</option><option selected value="2">2 bars</option><option value="4">4 bars</option></select><button id="cue">Cue lyrics</button><button id="erase">Erase</button></div></div>
 <p id="lyricStatus" role="status"></p></details>
-<footer>Room 04 · <a href="../">Field Score</a><br>Camera and photo processing happens in this tab. Camera and Photo download vision models. Names are suggestions. The selected outline can drift with movement. Freeze locks the view. Switching rooms resets the mix. Use headphones for stereo.</footer></main>
+<footer>Room 05 · <a href="../?live=7">Field Score · Motion</a><br>Camera and photo processing happens in this tab. Camera and Photo download vision models. Names are suggestions. The selected outline can drift with movement. Freeze locks the view. Switching rooms resets the mix. Use headphones for stereo.</footer></main>
 <script>
 const $=s=>document.querySelector(s),all=s=>[...document.querySelectorAll(s)],id=s=>$('#'+s)
 const colors=['#ffc77e','#bfa5ff','#8ce0cb','#f69cba','#9bd3ff','#def294','#ffa296','#e4cdff']
 const voices=['Velvet sub','Reese','Acid pulse','Glass steps','Neon pluck','Orbit','Dust keys','Wide air','Slow bloom','Wood knock','Tight clap','Silver hats','Deep kick','Break kit','Soft shaker','Star bells','FM mallet','Night lead','Tine piano','String wash','Haze tape','Sampler']
+// Settings are applied once per choice so Shape and pattern edits survive playback.
+const patches={
+ 22:['808 Glide','Bass','2000001000200010',58,22,80,0,0,0],
+ 23:['808 Punch','Bass','2001001000200100',68,32,40,0,0,0],
+ 24:['909 Kick','Drums','2000100020001000',94,9,54,0,0,0],
+ 25:['Trap 808','Kit','1111111111111111',100,4,56,5,0,3],
+ 26:['House 909','Kit','1111111111111111',100,5,53,6,0,0],
+ 27:['Supersaw','Chords','2000000000100000',63,4,62,28,12,0],
+ 28:['House organ','Keys','0020001000100100',76,6,47,15,9,0],
+ 29:['Analog pluck','Arp','2001001000100100',88,6,42,21,25,0],
+ 30:['Trap hats','Drums','2010201110102011',100,3,36,7,0,0],
+ 31:['909 Clap','Drums','0000200000002000',100,5,47,18,0,0]
+}
+const isKit=v=>v===13||v===25||v===26
+function patch(t){
+ const p=patches[t.v]
+ if(!p)return
+ const [,,,cut,drive,release,space,echo,groove]=p
+ Object.assign(t,{cut,drive,release,space,echo,q:3,attack:0,oct:0,tune:0,detune:28,glide:t.v===22?48:0,duck:t.v===22||t.v===23?56:t.v>=27&&t.v<=29?38:0})
+ if(isKit(t.v))t.lanes=grooves[groove].slice(1).map(s=>[...s].map(Number))
+}
+// Render the drum transients and tails once, locally. No fetch or decode in the beat loop.
+const kitSamples=new Map(),waveCache=new WeakMap()
+function drumBuffer(kind){
+ if(kitSamples.has(kind))return kitSamples.get(kind)
+ const sr=44100,buf=ac.createBuffer(1,Math.ceil(sr*[.57,.37,.16,.66,.42,.29][kind]),sr)
+ const data=buf.getChannelData(0),tau=2*Math.PI
+ let z=15731,slow=0,fast=0,last=0,peak=0
+ for(let i=0;i<data.length;i++){
+  const x=i/sr
+  z=(Math.imul(z,1664525)+1013904223)>>>0
+  const n=z/2147483648-1
+  fast+=.64*(n-fast);slow+=.17*(n-slow)
+  const band=fast-slow,air=n-last;last=n
+  let y
+  if(kind===0||kind===3){
+   const house=kind===3
+   const phase=tau*((house?52:58)*x+2.2*(1-Math.exp(-x*45))+.57*(1-Math.exp(-x*415)))
+   y=Math.tanh(1.58*Math.sin(phase)*Math.exp(-x*(house?8:12))+.36*air*Math.exp(-x*520))
+  }else if(kind===1){
+   y=.67*Math.sin(tau*(189*x+.54*(1-Math.exp(-x*90))))*Math.exp(-x*22)+.24*Math.sin(tau*341*x)*Math.exp(-x*28)+1.14*band*Math.exp(-x*15)+.12*air*Math.exp(-x*32)
+  }else if(kind===4){
+   const flap=x<.033?Math.exp(-260*(x%.011)):.76*Math.exp(-15*(x-.033))
+   y=band*(flap+.31*Math.exp(-x*11))+.07*air*Math.exp(-x*18)
+  }else{
+   const metal=Math.sin(tau*6413*x)+Math.sin(tau*8231*x)+Math.sin(tau*10367*x)
+   y=(.48*air+.10*metal+.12*band)*Math.exp(-x*(kind===2?43:21))
+  }
+  data[i]=y*Math.min(1,i/9,(data.length-i)/150)
+  peak=Math.max(peak,Math.abs(data[i]))
+ }
+ for(let i=0;i<data.length;i++)data[i]/=peak||1
+ kitSamples.set(kind,buf);return buf
+}
+function machine(t,a,d,vol){
+ const v=t.v,i=step%16,house=[24,26,31].includes(v)
+ for(let j=0;j<3;j++){
+  const accent=isKit(v)?t.lanes[j][i]:j===(v===24?0:v===31?1:2)?1:0
+  if(!accent)continue
+  const kind=(house?3:0)+j,buf=drumBuffer(kind)
+  const level=vol*(accent===2?1:.78)*[.65,.59,.24][j]
+  const at=a+(j===1?.007:j===2&&i%2?.003:0)
+  const rate=2**((t.tune+(isKit(v)?0:t.offsets[i])+(j===2?[0,.29,-.35,.14][i%4]:0))/12)
+  const life=buf.duration*(.28+t.release*.013)
+  sample(t,buf,at,rate,life,level,0,.00025,.048)
+  if(!house&&j===2&&i===15&&Math.floor(step/16)%2)sample(t,buf,at+d*.48,rate*1.1,life,.61*level,0,.00025,.024)
+ }
+}
+function bass808(t,a,f,vol){
+ const punch=t.v===23,life=(punch?.14:.28)+t.release*(punch?.008:.016)
+ // A separate gate silences the previous tail without cancelling its envelope.
+ const last=t.sub
+ if(last&&last.ctx===ac&&last.until>a){
+  last.gate.gain.setValueAtTime(1,a)
+  last.gate.gain.linearRampToValueAtTime(0,a+.011)
+  last.osc.stop(a+.013)
+ }
+ const osc=ac.createOscillator(),amp=ac.createGain(),gate=ac.createGain()
+ const partials=punch?[0,1,.29,.18,.11,.064,.033]:[0,1,.18,.112,.053,.028,.014]
+ if(!waveCache.has(ac))waveCache.set(ac,{})
+ const waves=waveCache.get(ac)
+ waves[t.v]??=ac.createPeriodicWave(new Float32Array(partials.length),Float32Array.from(partials))
+ osc.setPeriodicWave(waves[t.v])
+ const slide=last&&last.ctx===ac&&last.until>a&&last.f!==f&&t.glide>0
+ osc.frequency.setValueAtTime(slide?last.f:f*(punch?3.9:2.25),a)
+ osc.frequency.exponentialRampToValueAtTime(f,a+(slide?.012+t.glide*.0018:punch?.024:.036))
+ amp.gain.setValueAtTime(0,a);amp.gain.linearRampToValueAtTime(vol*.48,a+.003)
+ amp.gain.exponentialRampToValueAtTime(vol*.24,a+life*.32)
+ amp.gain.exponentialRampToValueAtTime(.0001,a+life)
+ osc.connect(amp).connect(gate).connect(t.filter);osc.start(a);osc.stop(a+life+.005)
+ t.sub={ctx:ac,osc,gate,f,until:a+life}
+}
+function synth(t,a,f,d,vol){
+ const saw=t.v===27,organ=t.v===28,bar=Math.floor(step/16)%4
+ const notes=saw?[[0,7,15],[0,7,16],[0,7,16],[0,7,16]][bar]:organ?[1,2,3,4.01,6]:[1,2.004]
+ const life=(saw?d*3:.06)+t.release*(saw?.022:.009)
+ const env=ac.createGain(),filter=ac.createBiquadFilter()
+ filter.type='lowpass';filter.Q.value=saw?.8:organ?.45:2.3
+ filter.frequency.setValueAtTime(saw?2100:organ?3900:6100,a)
+ filter.frequency.exponentialRampToValueAtTime(saw?770:organ?1800:430,a+life*.52)
+ env.gain.setValueAtTime(0,a);env.gain.linearRampToValueAtTime(vol*(saw?.041:organ?.14:.19),a+Math.min(life*.55,.003+t.attack*.002+(saw?.036:0)))
+ if(saw)env.gain.linearRampToValueAtTime(vol*.025,a+life*.44)
+ env.gain.exponentialRampToValueAtTime(.0001,a+life)
+ env.connect(filter).connect(t.filter)
+ notes.forEach((n,k)=>{
+  for(const cents of saw?[-1,0,1]:[0]){
+   const osc=ac.createOscillator(),g=ac.createGain()
+   osc.type=saw?'sawtooth':organ?'sine':k?'triangle':'sawtooth'
+   osc.frequency.value=f*(saw?2**((n+cents*t.detune*.003)/12):n)
+   g.gain.value=saw?1:organ?[1,.72,.46,.31,.15][k]:k?.55:1
+   osc.connect(g).connect(env);osc.start(a);osc.stop(a+life+.005)
+  }
+ })
+}
+for(const [v,p] of Object.entries(patches))voices[v]=p[0]
 const roles=['Bass','Arp','Chords','Percussion','Drums','Melody','Studio','Audio']
 const patterns=['1000001000100010','1001001010010010','1000000010000000','0000100000001000','1000100010001000','0010001000100010']
 let tracks=[],sel,solo,tab=0,ac,bus,delay,verb,noise,timer,playing=false,next,step=0,session=0,placing=false,version=0
-function defaults(v){if(v===13)return Array(16).fill(1);if(v>=18)return [...(v===18?"1000000000100000":"1000000000000000")].map(Number);return [...(v===13?'1010101010101010':v===11?'0010001000100010':patterns[Math.floor(v/3)])].map(Number)}
+function defaults(v){if(patches[v])return [...patches[v][2]].map(Number);if(v===13)return Array(16).fill(1);if(v>=18)return [...(v===18?"1000000000100000":"1000000000000000")].map(Number);return [...(v===13?'1010101010101010':v===11?'0010001000100010':patterns[Math.floor(v/3)])].map(Number)}
 function track(name,x,y,v){
  if(tracks.length>=8)return
  let group=Math.floor(v/3)
  let t={name,x,y,v,offsets:Array(16).fill(0),selected:0,swing:7,attack:0,tune:0,start:0,end:100,loadId:0,bass:0,treble:0,lanes:grooves[1].slice(1).map(s=>[...s].map(Number)),auto:[],writing:false,ink:colors[tracks.length],mute:false,level:group===2?49:68,pan:Math.round((x-50)*.85),cut:group===0?43:78,q:v===2?55:15,drive:15,space:group===0||group===4?0:21,echo:group===1?24:0,release:42,detune:22,duck:group===4?0:32,oct:0,variation:0,pattern:defaults(v)}
- tracks.push(t);if(ac)wire(t);return t
+ patch(t);tracks.push(t);if(ac)wire(t);return t
 }
 function init(){
  if(ac)return
@@ -186,15 +301,19 @@ function keys(t,a,n,d,vol){
  })
 }
 function kickAt(t,i){
- return t.pattern[i]&&(t.v===12||t.v===13&&t.lanes[0][i])
+ return t.pattern[i]&&(t.v===12||t.v===24||isKit(t.v)&&t.lanes[0][i])
 }
 function soundChoice(t,v){
  if(t.v!==v){
+  if(t.sub&&ac&&t.sub.ctx===ac){
+   t.sub.gate.gain.cancelScheduledValues(ac.currentTime)
+   t.sub.gate.gain.setTargetAtTime(0,ac.currentTime,.007);delete t.sub
+  }
   t.pattern=defaults(v);t.v=v;t.offsets.fill(0);t.variation=0
   t.cut=v===0?47:v===1?56:v===2?49:83
   t.q=v===2?46:9;t.space=[0,1,2,12,13,21].includes(v)?0:20
   t.release=v===18?68:v===21?100:42;t.drive=v===1?23:6
-  t.echo=v>=3&&v<=5?22:0;t.duck=v===13||v===12?0:34
+  t.echo=v>=3&&v<=5?22:0;t.duck=v===13||v===12?0:34;t.oct=t.attack=t.tune=0;patch(t)
  }
  t.mute=false
  if(solo&&solo!==t){solo=t;tracks.forEach(mix)}
@@ -223,14 +342,15 @@ function samplePicker(t,e){
 const grooves=[
  ['Warehouse','2000100010001000','0000200000002000','0020002000200020'],
  ['Broken','2000001000100010','0000200100002000','2010201020102011'],
- ['Half time','2000001000100001','0000000020000010','2010101120101010']
+ ['Half time','2000001000100001','0000000020000010','2010101120101010'],
+ ['Trap','2000001000100100','0000000020000000','2010201010112011']
 ]
 function kitEditor(t,e){
- const row=document.createElement('div');row.className='row';e.append(row)
+ const row=document.createElement('div');row.className='row';row.style.flexWrap='wrap';e.append(row)
  grooves.forEach(([name,...parts])=>btn(row,name,()=>{t.lanes=parts.map(s=>[...s].map(Number));t.pattern=defaults(13);render()}))
  const grid=document.createElement('div');grid.id='lanes';e.append(grid)
  t.lanes.forEach((lane,j)=>{
-  const label=document.createElement('p');label.textContent=['Kick','Snare','Hats'][j];grid.append(label)
+  const label=document.createElement('p');label.textContent=['Kick',t.v===26?'Clap':'Snare','Hats'][j];grid.append(label)
   lane.forEach((x,i)=>{
    const b=btn(grid,x===2?'●':i+1,()=>{lane[i]=(x+1)%3;render()},!!x)
    b.dataset.step=i
@@ -240,6 +360,9 @@ function kitEditor(t,e){
 function hit(t,time,n,d,vol){
  const v=t.v,f=440*2**((n-69)/12),len=.055+t.release*.0058
  const i=step%16
+ if(v===22||v===23)return bass808(t,time,f,vol)
+ if([24,25,26,30,31].includes(v))return machine(t,time,d,vol)
+ if(v>=27&&v<=29)return synth(t,time,f,d,vol)
  if(v===21&&t.buffer){
   const start=t.buffer.duration*t.start/100,rate=2**((t.tune+t.offsets[i])/12)
   sample(t,t.buffer,time,rate,(t.end-t.start)*t.buffer.duration/100/rate*(.02+.0098*t.release),.46*vol,start,.002+t.attack*.004,.055)
@@ -311,7 +434,7 @@ function tick(){
   const kick=tracks.some(t=>!t.mute&&(!solo||solo===t)&&kickAt(t,i))
   for(const t of tracks){
    if(t.mute||solo&&solo!==t)continue
-   if(kick&&t.duck&&t.v!==12&&t.v!==13){
+   if(kick&&t.duck&&t.v!==12&&t.v!==24&&!isKit(t.v)){
     const p=t.fader.gain;p.setValueAtTime(t.level*.009*(1-t.duck*.009),a);p.setTargetAtTime(t.level*.009,a+.015,d*.62)
    }
    if(t.writing)t.auto[i]=[t.cut,t.space]
@@ -320,10 +443,20 @@ function tick(){
     t.filter.frequency.setTargetAtTime(90*190**(cut/100),a,.036)
     t.rev.gain.setTargetAtTime(space*.009,a,.036)
    }
-   if(!t.pattern[i]||t.v===13&&!t.lanes.some(l=>l[i]))continue
+   if(!t.pattern[i]||isKit(t.v)&&!t.lanes.some(l=>l[i]))continue
    const group=Math.floor(t.v/3),line=group===0?[0,0,7,0,12,7,0,0]:[0,7,12,19,7,12,0,7]
    const pos=(t.pattern.slice(0,i).filter(Boolean).length+t.variation+bar)%8
-   const n=36+root+t.oct*12+t.offsets[i]+(group===2||group===6?12:group===0?(i===0?0:line[pos]):24+line[pos])
+   let n=36+root+t.oct*12+t.offsets[i]+(group===2||group===6?12:group===0?(i===0?0:line[pos]):24+line[pos])
+   if(t.v===22||t.v===23){
+    const bass=34+((root+14)%12)
+    n=bass+12*t.oct+t.offsets[i]+(i===14?7:i===13?12:0)
+   }else if(t.v===27)n=48+root+12*t.oct+t.offsets[i]
+   else if(t.v===28||t.v===29){
+    const riff=t.v===28?[0,7,12,7]:[12,19,24,19,15,12,7,12]
+    let interval=riff[pos%riff.length]
+    if(interval===15&&bar)interval++
+    n=48+root+12*t.oct+t.offsets[i]+interval
+   }
    hit(t,a+(i%2?d*t.swing/100:0),n,d,(i%4?.8:1)*(t.pattern[i]===2?1.27:1))
    flash.push(t)
   }
@@ -338,7 +471,7 @@ function tick(){
 }
 function stop(){
  session++;clearInterval(timer);playing=false;id('play').textContent='▶ Play';if(id('tip').textContent.startsWith('Playing ·'))tip('Stopped. Tap Play to restart.')
- if(ac){const old=ac;bus?.gain.setTargetAtTime(0,ac.currentTime,.012);setTimeout(()=>old.close(),100);ac=null;tracks.forEach(t=>delete t.lastDrive)}
+ if(ac){const old=ac;bus?.gain.setTargetAtTime(0,ac.currentTime,.012);setTimeout(()=>old.close(),100);ac=null;tracks.forEach(t=>{delete t.lastDrive;delete t.sub})}
  all('.pulse,.now').forEach(p=>p.classList.remove('pulse','now'))
 }
 id('play').onclick=async()=>{
@@ -405,15 +538,15 @@ function render(){
  }
  function paint(){id('pad').style.cssText='--x:'+t.cut+'%;--y:'+(100-t.space)+'%'}
  if(tab===0){
-  samplePicker(t,e)
   const grid=document.createElement('div');grid.className='grid';e.append(grid)
-  const order=[18,19,20,13,1,0,2,3,4,5,6,7,8,9,10,11,12,14,15,16,17]
+  const order=[22,25,23,26,28,29,27,24,30,31,18,19,20,13,1,0,2,3,4,5,6,7,8,9,10,11,12,14,15,16,17]
   if(t.buffer)order.unshift(21)
   order.unshift(...order.splice(order.indexOf(t.v),1))
   for(const i of order){
    const b=btn(grid,'',()=>soundChoice(t,i),t.v===i)
-   b.classList.add('sound');b.innerHTML='<span>'+roles[Math.floor(i/3)]+'</span>'+voices[i]
+   b.classList.add('sound');b.innerHTML='<span>'+(patches[i]?.[1]||roles[Math.floor(i/3)])+'</span>'+voices[i]
   }
+  samplePicker(t,e)
  }else if(tab===1){
   const pad=document.createElement('div');pad.id='pad';pad.textContent='↑ REVERB    /    FILTER →';e.append(pad);paint()
   const drag=ev=>{
@@ -430,14 +563,17 @@ function render(){
   },t.writing)
   btn(auto,'Clear',()=>{t.auto=[];t.writing=false;mix(t);render()})
   slider('cut','Filter');slider('space','Reverb');slider('q','Resonance');slider('drive','Drive');slider('echo','Delay');slider('release','Decay')
-  if(t.v===18||t.v===19||t.v===20||t.v===21)slider('attack','Attack')
+  if(t.v===22||t.v===23)slider('glide','Glide')
+  if(t.v===27)slider('detune','Spread')
+  if(t.v===22||t.v===23||t.v>=27&&t.v<=29)slider('oct','Octave',-1,1)
+  if(t.v>=18&&t.v<=21||t.v>=27&&t.v<=29)slider('attack','Attack')
   if(t.v===21||t.v===19||t.v===20)slider('start','Start %',0,t.end-1)
   if(t.v===21)slider('end','End %',t.start+1,100)
-  if(t.v===21||t.v>=10&&t.v<=14)slider('tune','Tune',-12,12)
+  if(t.v===21||t.v>=10&&t.v<=14||[24,25,26,30,31].includes(t.v))slider('tune','Tune',-12,12)
   if(t.v===18||t.v<9||t.v>=15&&t.v<=17){slider('detune',t.v===16?'FM depth':'Detune');slider('oct','Octave',-1,1)}
  }else if(tab===2){
   e.innerHTML='<small>TAP TO CYCLE · REST / HIT / ACCENT</small><div id="seq"></div><div class="row" id="edit"></div>'
-  if(t.v===13){id('seq').remove();kitEditor(t,e);slider('swing','Swing',0,33);return}
+  if(isKit(t.v)){id('seq').remove();kitEditor(t,e);slider('swing','Swing',0,33);return}
   t.pattern.forEach((x,i)=>btn(id('seq'),x===2?'●':i+1,()=>{t.selected=i;t.pattern[i]=(x+1)%3;render()},!!x))
   slider('swing','Swing',0,33)
   if(t.v!==9){
@@ -470,7 +606,7 @@ function reset(photo){
 }
 function demo(){
  photoRequest++;closeCamera();reset(false);mode("demo")
- ;[['Couch',40,59,0],['Lamp',85,27,3],['Plant',13,42,11],['Table',54,83,9],['Window',46,20,18],['Speaker',86,74,13]].forEach(a=>track(...a))
+ ;[['Couch',40,59,22],['Lamp',85,27,29],['Plant',13,42,14],['Table',54,83,28],['Window',46,20,18],['Speaker',86,74,25]].forEach(a=>track(...a))
  sel=tracks[0];render();tip('Open Camera and hold an object, or press Play to try this room.')
 }
 id('demo').onclick=demo
@@ -535,7 +671,7 @@ camera.onclick=async()=>{
   countFrames(local);lastFrame=0;follow(0);startVision()
  }catch(err){
   local?.getTracks().forEach(t=>t.stop())
-  if(token===opening){closeCamera();tip(err.name==='NotAllowedError'?'Camera blocked. Allow access in site settings or use Photo.':'Camera unavailable. Try Photo or close other camera apps.')}
+  if(token===opening){closeCamera();if(!tracks.length&&id('scan').hidden)demo();tip(err.name==='NotAllowedError'?'Camera blocked. Allow camera access or use Photo.':'Camera unavailable. Tap Camera to retry, or use Photo.')}
  }
 }
 window.addEventListener('pagehide',()=>{if(live())freeze();else closeCamera()})
@@ -577,7 +713,7 @@ async function readPhoto(file){
 }
 id('photo').onchange=async e=>{
  const file=e.target.files[0];if(!file)return
- e.target.value='';const req=++photoRequest
+ e.target.value='';if(camera.disabled){closeCamera();if(id('scan').hidden)demo()}const req=++photoRequest
  tip('Opening '+file.name+'…')
  try{
   const image=await readPhoto(file)
@@ -587,7 +723,9 @@ id('photo').onchange=async e=>{
  }catch{if(req===photoRequest)tip('Could not read '+file.name+'. Try a JPEG or PNG export. RAW and some high-resolution formats need conversion.')}
 }
 function add(name,x,y){
- const v=/couch|sofa|bed|chair/.test(name)?0:/lamp|light|phone/.test(name)?3:/window|book|tv/.test(name)?19:/table|cup|bottle|keyboard|piano/.test(name)?18:/plant|fan/.test(name)?11:/tree|bell/.test(name)?15:/speaker|drum/.test(name)?13:[18,19,13,3,9,15][tracks.length%6]
+ const preferred=/couch|sofa|bed|chair/.test(name)?22:/lamp|light|phone/.test(name)?29:/window|book|tv/.test(name)?27:/table|cup|bottle|keyboard|piano/.test(name)?18:/plant|fan/.test(name)?30:/tree|bell/.test(name)?15:/speaker|drum/.test(name)?25:null
+ const used=v=>tracks.some(t=>t.v===v||isKit(v)&&isKit(t.v)||[22,23].includes(v)&&[22,23].includes(t.v))
+ const v=[preferred,26,22,29,18,27,28,14,15].find(v=>v!=null&&!used(v))??29
  return track(name[0].toUpperCase()+name.slice(1),x,y,v)
 }
 id('add').onclick=()=>{
@@ -964,7 +1102,14 @@ id('cue').onclick=()=>{
 }
 window.addEventListener('pagehide',erase)
 
-demo()
+// Bring up video before model loading. Keep a cancel path during permission prompts.
+function launch(){
+ if(!window.navigator?.mediaDevices?.getUserMedia){demo();return}
+ reset(true);mode('photo');render()
+ still.hidden=true;id('add').hidden=id('scan').hidden=true
+ camera.onclick()
+}
+launch()
 if(window.navigator?.serviceWorker)window.navigator.serviceWorker.register('./sw.js').catch(()=>{})
 window.addEventListener('beforeinstallprompt',e=>{
  e.preventDefault()
