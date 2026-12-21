@@ -5,16 +5,16 @@ const viewer=get('viewer'), pages=get('pages'), pdf=get('pdf'), submit=form.quer
 let session=0, urls=[], cached;
 const enc=new TextEncoder();
 async function readPacket(){
-  const chunks=await Promise.all(Array.from({length:10},async (_,i)=>{
-    const response=await fetch('/anna/cad-a/study-0'+i+'.bin',{credentials:'omit',cache:'no-store'});
+  const chunks=await Promise.all(Array.from({length:11},async (_,i)=>{
+    const response=await fetch('/anna/ref-a/study-'+String(i).padStart(2,'0')+'.bin',{credentials:'omit',cache:'no-store'});
     if(!response.ok) throw Error('network');
     return new Uint8Array(await response.arrayBuffer());
   }));
-  const bytes=new Uint8Array(3541361);
+  const bytes=new Uint8Array(3779762);
   let offset=0;
   for(const chunk of chunks){ bytes.set(chunk,offset); offset+=chunk.length; }
   const hex=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');
-  if(hex!=='846c7a2bc98da44e02d45c2c4e58cf16cc9d7093c7ff5bebe6fb4e4d1bc49433') throw Error('network');
+  if(hex!=='32262a404ee2c73d0ee2f3bdc1d8e0f77ee203895a3036a0c48033c6cade31a9') throw Error('network');
   return bytes;
 }
 async function unlock(bytes,password){
